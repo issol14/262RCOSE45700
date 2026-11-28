@@ -102,3 +102,90 @@ def test_region_question_skips_the_gate_and_sends_the_image(pdf, llm):
     content = llm.calls[-1]["messages"][1]["content"]
     assert content[1]["image_url"]["url"].startswith("data:image/jpeg") and "p.3" in content[0]["text"]
     assert llm.calls[-1]["model"] == "vl"
+
+
+def test_ocr_lines_join_into_paragraph_blocks():
+    from lb.parse import _join_lines
+    lines = [("첫 줄", [0.1, 0.10, 0.8, 0.12]), ("이어진 줄", [0.1, 0.125, 0.7, 0.145]),
+             ("떨어진 문단", [0.1, 0.40, 0.6, 0.42]), ("옆 칸", [0.85, 0.425, 0.95, 0.445])]
+    blocks = _join_lines(lines)
+    assert [t for t, _ in blocks] == ["첫 줄\n이어진 줄", "떨어진 문단", "옆 칸"]
+    assert blocks[0][1] == [0.1, 0.10, 0.8, 0.145]
+
+
+def test_page_without_text_layer_is_read_by_ocr(tmp_path, monkeypatch):
+    import fitz
+    import pytest
+    from lb import config, parse
+    if not (config.DATA / "bin" / "vision_ocr").exists():
+        pytest.skip("macOS Vision reader not built (tools/vision_ocr.swift)")
+    src = fitz.open()
+    p = src.new_page()
+    p.insert_textbox(fitz.Rect(60, 80, 540, 200), "후계농 자금과 타 자금을 함께 쓰면 우대보증은 적용되지 않는다.",
+                     fontname="korea", fontsize=16)
+    pix = p.get_pixmap(dpi=150)
+    img = fitz.open()
+    img.new_page(width=p.rect.width, height=p.rect.height).insert_image(p.rect, pixmap=pix)
+    path = tmp_path / "scan.pdf"
+    img.save(path)
+    monkeypatch.setattr(config, "OCR", "auto")
+    monkeypatch.setattr(config, "OCR_BIN", config.DATA / "bin" / "vision_ocr")
+    chunks, n = parse.chunk_pdf(path)
+    assert n == 1 and chunks and chunks[0]["ocr"] and chunks[0]["page"] == 1
+    assert "우대보증" in chunks[0]["text"]
+    assert all(0 <= v <= 1 for r in chunks[0]["rects"] for v in r)
+
+
+def test_index_text_joins_vertical_syllables_and_respaces_only_when_on(monkeypatch):
+    from lb import config
+    from lb.parse import index_text
+    raw = "달\n라\n지\n는\n세\n금\n관련문서검색과\nRetrieval-Augmented"
+    monkeypatch.setattr(config, "INDEX_NORMALIZE", False)
+    assert index_text(raw) == raw
+    monkeypatch.setattr(config, "INDEX_NORMALIZE", True)
+    monkeypatch.setattr(config, "INDEX_SPACE_MIN", 6)
+    out = index_text(raw)
+    assert out.splitlines()[0].replace(" ", "") == "달라지는세금"
+    assert "관련 문서" in out and "Retrieval-Augmented" in out
+
+
+def test_reranker_defaults_to_qwen_on_the_endpoint_with_the_llm_key():
+    import os
+    import subprocess
+    import sys
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LB_RERANK", "LB_QWEN_RERANK"))}
+    code = "from lb import config as c; print(c.RERANKER, c.RERANK_URL, c.REMOTE_RERANK_MODEL, c.RERANK_API_KEY == 'k-test')"
+    # an .env that names the bge endpoint must not redirect the Qwen reranker there
+    out = subprocess.run([sys.executable, "-c", code], env={**env, "LB_RERANK_URL": "http://bge.example/v1/rerank", "LB_LLM_API_KEY": "k-test"},
+                         capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["qwen", "https://endpoint.access.furiosa.dev/v1/rerank", "furiosa-ai/Qwen3-Reranker-8B", "True"]
+    bge = subprocess.run([sys.executable, "-c", "from lb import config as c; print(c.RERANKER, c.RERANK_URL, c.REMOTE_RERANK_MODEL)"],
+                         env={**env, "LB_RERANKER": "bge", "LB_RERANK_URL": "http://bge.example/v1/rerank"},
+                         capture_output=True, text=True, check=True).stdout.split()
+    assert bge == ["bge", "http://bge.example/v1/rerank", "furiosa-ai/bge-reranker-v2-m3"]
+
+
+def test_page_neighbours_are_the_chunks_across_the_page_edge(monkeypatch):
+    chunks = [{"id": 0, "page": 1, "text": "a"}, {"id": 1, "page": 1, "text": "b"},
+              {"id": 2, "page": 2, "text": "c"}, {"id": 3, "page": 2, "text": "d"}, {"id": 4, "page": 3, "text": "e"}]
+    monkeypatch.setattr(index, "load", lambda d: type("I", (), {"chunks": chunks})())
+    ps = [{"chunk": chunks[1], "rerank": 0.9}, {"chunk": chunks[2], "rerank": 0.5}]
+    out = retrieve.add_page_neighbors(ps, "doc")
+    assert out[:2] == ps    # retrieved passages keep their numbers
+    # chunk 1 ends page 1 -> chunk 2 (already there); chunk 2 starts page 2 -> chunk 1 (there)
+    assert len(out) == 2
+    out = retrieve.add_page_neighbors([{"chunk": chunks[3], "rerank": 0.9}], "doc")
+    assert [(p["chunk"]["id"], p["rerank"], p.get("neighbor")) for p in out] == [(3, 0.9, None), (4, None, True)]
+
+
+def test_citation_moves_only_when_another_passage_clearly_supports_the_claim(monkeypatch):
+    from lb import models
+    ps = [{"chunk": {"id": i, "page": i + 1, "text": t}} for i, t in enumerate(["표지", "금융업 정의", "금융업 정의 반복"])]
+    scores = {"금융업은 자금 여수신 활동이다": [0.1, 0.9, 0.85], "이 문단은 표지 설명이다": [0.8, 0.2, 0.1]}
+    monkeypatch.setattr(models, "rerank", lambda q, docs: scores[q])
+    text = "금융업은 자금 여수신 활동이다 [1]. 이 문단은 표지 설명이다 [1]."
+    out, moved = generate.reselect_citations(text, ps, margin=0.1)
+    assert out == "금융업은 자금 여수신 활동이다 [2]. 이 문단은 표지 설명이다 [1]." and moved == 1
+    # within the margin (0.9 vs 0.85) the model's choice stays
+    out, moved = generate.reselect_citations("금융업은 자금 여수신 활동이다 [3].", ps, margin=0.1)
+    assert out == "금융업은 자금 여수신 활동이다 [3]." and moved == 0

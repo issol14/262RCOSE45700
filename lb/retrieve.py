@@ -6,6 +6,10 @@ from . import config, index, models
 MODES = ("dense", "hybrid", "hybrid_rerank")
 
 
+def _rerank_text(chunk):
+    return chunk.get("index_text", chunk["text"]) if config.RERANK_FIELD == "index_text" else chunk["text"]
+
+
 def _rrf(rank_lists, k=60):
     score = {}
     for ranks in rank_lists:
@@ -47,9 +51,37 @@ def retrieve(doc_id, queries, mode="hybrid_rerank", rerank_query=None, top_k=Non
     if on_pool:
         on_pool(len(cand))
     rq = rerank_query or queries[0]
-    s = models.rerank(rq, [idx.chunks[i]["text"] for i in cand])
+    s = models.rerank(rq, [_rerank_text(idx.chunks[i]) for i in cand])
     order = np.argsort(-s)[:top_k]
     return [{"chunk": idx.chunks[cand[j]], "rerank": float(s[j])} for j in order]
+
+
+def add_page_neighbors(passages, doc_id=None):
+    """Append, as separate passages, the chunk just across each passage's page edge.
+
+    Chunks never cross a page, so an answer that runs over a page break has its other
+    half in the first chunk of the next page or the last chunk of the previous one.
+    Neighbours keep their own page (a citation of one points at that page) and carry
+    rerank=None, so the abstain gate, which has already run, never sees them.
+    """
+    have = {(p.get("doc_id") or doc_id, p["chunk"]["id"]) for p in passages}
+    chunks_of, extra = {}, []
+    for p in passages:
+        d = p.get("doc_id") or doc_id
+        if d not in chunks_of:
+            cs = index.load(d).chunks
+            chunks_of[d] = (cs, {c["id"]: i for i, c in enumerate(cs)})
+        cs, pos = chunks_of[d]
+        i = pos.get(p["chunk"]["id"])
+        if i is None:
+            continue
+        page = cs[i]["page"]
+        for j in (i - 1, i + 1):
+            if 0 <= j < len(cs) and cs[j]["page"] != page and (d, cs[j]["id"]) not in have:
+                have.add((d, cs[j]["id"]))
+                extra.append({"chunk": cs[j], "rerank": None, "neighbor": True,
+                              **({"doc_id": p["doc_id"]} if "doc_id" in p else {})})
+    return list(passages) + extra
 
 
 def retrieve_many(doc_ids, queries, rerank_query=None, top_k=None, on_pool=None):
@@ -82,6 +114,6 @@ def retrieve_many(doc_ids, queries, rerank_query=None, top_k=None, on_pool=None)
         return []
     if on_pool:
         on_pool(len(pool))
-    s = models.rerank(rerank_query or queries[0], [ch["text"] for _, ch in pool])
+    s = models.rerank(rerank_query or queries[0], [_rerank_text(ch) for _, ch in pool])
     order = np.argsort(-s)[:top_k]
     return [{"chunk": pool[j][1], "rerank": float(s[j]), "doc_id": pool[j][0]} for j in order]

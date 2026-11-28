@@ -24,6 +24,7 @@ ap.add_argument("--baseline", action="store_true")
 ap.add_argument("--repeats", type=int, default=1)
 ap.add_argument("--concurrency", type=int, default=16)
 ap.add_argument("--model", default=None)
+ap.add_argument("--cache", default="_passages", help="folder under results/ for the retrieval cache")
 ap.add_argument("--retrieve-only", action="store_true", help="fill the passage cache and exit")
 ap.add_argument("--skip-gated", action="store_true",
                 help="do not call the generator when the reranker gate (tau) abstains anyway; metrics are identical")
@@ -52,7 +53,7 @@ async def main():
             rewrites = await asyncio.gather(*(rw(it) for it in items))
         # retrieval does not depend on the generator, so it is cached and the GPU
         # can be given entirely to the LLM when comparing models
-        cache = config.ROOT / "results" / "_passages" / f"{args.set}_{args.mode}.json"
+        cache = config.ROOT / "results" / args.cache / f"{args.set}_{args.mode}.json"
         if not args.rewrite and cache.exists():
             passages = json.loads(cache.read_text())
         else:

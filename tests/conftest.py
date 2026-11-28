@@ -12,6 +12,7 @@ os.environ.update(LB_STORAGE=str(_TMP / "app"), LB_INDEX_DIR=str(_TMP / "app" / 
                   LB_LLM_BASE_URL="http://127.0.0.1:9/v1", LB_LLM_API_KEY="test",
                   LB_LLM_MODEL="furiosa-ai/gemma-4-31B-it-FP8-block")
 os.environ.pop("LB_EMBED_URL", None)
+os.environ.setdefault("LB_OCR", "off")  # tests do not depend on the macOS reader
 os.environ.pop("LB_RERANK_URL", None)
 
 import fitz  # noqa: E402
