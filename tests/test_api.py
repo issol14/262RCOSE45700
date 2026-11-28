@@ -187,6 +187,17 @@ def test_annotated_pdf_places_notes_by_rects_then_excerpt_then_corner(client, do
     assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": []}).status_code == 400
 
 
+def test_annotated_pdf_writes_the_side_chat_under_its_note(client, doc):
+    note = {"page": 1, "excerpt": "", "question": "q1", "answer": "본 필기",
+            "side": [{"question": "옆에서 물은 것", "answer": "옆에서 받은 답"}]}
+    r = client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": [note]})
+    assert r.status_code == 200
+    content = [a.info["content"] for a in fitz.open(stream=r.content, filetype="pdf")[0].annots() if a.type[1] == "Text"]
+    assert len(content) == 1 and "질문\nq1\n\n필기\n본 필기" in content[0] and "옆 질문\n옆에서 물은 것\n\n옆 답\n옆에서 받은 답" in content[0]
+    for side in ([{"question": "q", "answer": ""}], [{"question": 3, "answer": "a"}], "q", [{"question": "q", "answer": "a"}] * 41):
+        assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": [{**note, "side": side}]}).status_code == 400
+
+
 def test_concept_suggestions_keep_only_what_the_screens_may_apply(client, llm):
     profile = [{"id": "a", "name": "리랭킹", "category": "검색", "level": 3, "locked": False},
                {"id": "b", "name": "TTFT", "category": "성능", "level": 3, "locked": True}]

@@ -146,11 +146,18 @@ def delete_document(did: str):
 # ---- the PDF with margin notes written in
 
 def _valid_notes(notes, pages):
+    def text(t):
+        return isinstance(t, str) and len(t) <= 30000 and t.strip()
+
+    def side_ok(side):   # S6: the side chat's turns that sit under this note
+        return side is None or (isinstance(side, list) and len(side) <= 40 and all(
+            isinstance(t, dict) and text(t.get("question")) and text(t.get("answer")) for t in side))
+
     def ok(n):
         return (isinstance(n, dict) and isinstance(n.get("page"), int) and not isinstance(n.get("page"), bool)
                 and 1 <= n["page"] <= pages
                 and all(isinstance(t, str) and len(t) <= 30000 for t in (n.get("excerpt") or "", n.get("question"), n.get("answer")))
-                and n["question"].strip() and n["answer"].strip())
+                and n["question"].strip() and n["answer"].strip() and side_ok(n.get("side")))
     return isinstance(notes, list) and 0 < len(notes) <= 200 and all(ok(n) for n in notes)
 
 
@@ -184,7 +191,8 @@ async def annotated_file(did: str, request: Request):
     try:
         placed = [{"page": n["page"], "rect": _note_rect(pdf, n), "quote": (n.get("excerpt") or "").strip(),
                    "status": "understood" if n.get("status") == "understood" else "confused",
-                   "items": [{"question": n["question"], "text": n["answer"]}]} for n in notes]
+                   "items": [{"question": n["question"], "text": n["answer"]}]
+                   + [{"question": t["question"], "text": t["answer"], "side": True} for t in n.get("side") or []]} for n in notes]
     finally:
         pdf.close()
     stem = d["name"][:-4] if d["name"].lower().endswith(".pdf") else d["name"]

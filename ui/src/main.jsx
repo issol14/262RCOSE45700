@@ -434,11 +434,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
       {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
-        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button><button onClick={() => saveMemory(message.content)}><Brain size={14}/>기억하기</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
+        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions">{!side && <button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button>}<button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button><button onClick={() => saveMemory(message.content)}><Brain size={14}/>기억하기</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
       {busy && <article className="message assistant"><AnswerProgress steps={searchOnly ? ['문서에서 찾고 있어요'] : progress} busy/>{streamText && <div className="markdown"><AssistantMarkdown>{streamText}</AssistantMarkdown></div>}</article>}
     </div>
-    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><button onClick={() => actOnSelection(item => draftConcept(item.text))}><Brain size={15}/>개념 추가</button><IconButton icon={Brain} label="기억하기" onClick={() => actOnSelection(item => saveMemory(item.text))}/><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
+    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span>{!side && <button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button>}<button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><button onClick={() => actOnSelection(item => draftConcept(item.text))}><Brain size={15}/>개념 추가</button><IconButton icon={Brain} label="기억하기" onClick={() => actOnSelection(item => saveMemory(item.text))}/><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
     {error && <div className="inline-error" role="alert">{error}<button onClick={() => setModal('settings')}>연결 설정</button></div>}
     {chat.documentQuote && <div className="composer-quote-row">
       <DocumentQuoteButton quote={chat.documentQuote} onOpen={setReader}/>
@@ -644,12 +644,29 @@ function DocumentReader({ reader, onClose }) {
   const highlights = reader.text || (reader.region && !reader.citation)
     ? [...citationMarks, { id: 'selection', text: reader.text, region: reader.region, color: citationColor(1) }]
     : citationMarks;
-  const annotations = chats.flatMap(chat => chat.messages.flatMap((answer, index) => {
+  // S6: a side chat's Q&A sits under the note of the answer it was opened from, at the spot it branched
+  // from (else that answer's first note here). One whose answer has no note here stays a chat of its own.
+  const sideThreads = new Map();
+  const folded = new Set();
+  for (const side of chats) {
+    const answer = side.parentId && chats.find(chat => chat.id === side.parentId)?.messages.find(message => message.id === side.sourceMessageId);
+    if (answer?.role !== 'assistant') continue;
+    const numbers = citedSources(answer).filter(({ source, number }) => source.documentId === reader.id && answer.pdfNotes?.[number]).map(({ number }) => number);
+    if (!numbers.length) continue;
+    const anchor = side.branchAnchor;
+    const at = anchor ? (answer.sources || []).findIndex(source => source.documentId === anchor.documentId && source.page === anchor.page && source.text === anchor.text) + 1 : 0;
+    const key = `${answer.id}-${numbers.includes(at) ? at : numbers[0]}`;
+    const turns = side.messages.flatMap((message, index) => message.role === 'assistant' && side.messages[index - 1]?.role === 'user' ? [{ question: side.messages[index - 1].content, answer: message.content }] : []);
+    folded.add(side.id);
+    sideThreads.set(key, [...(sideThreads.get(key) || []), { chatId: side.id, parentId: side.parentId, turns }]);
+  }
+  const annotations = chats.filter(chat => !folded.has(chat.id)).flatMap(chat => chat.messages.flatMap((answer, index) => {
     const question = chat.messages[index - 1];
     if (!answer.pdfNotes || answer.role !== 'assistant' || question?.role !== 'user') return [];
     return citedSources(answer).flatMap(({ source, number }) => source.documentId === reader.id && answer.pdfNotes[number] ? [{
       id: `${answer.id}-${number}`, chatId: chat.id, question, answer, number,
       reference: { ...source, text: citationPassage(answer, source, number) }, memo: answer.pdfNotes[number].memo, status: answer.pdfNotes[number].status === 'understood' ? 'understood' : 'confused',
+      side: (sideThreads.get(`${answer.id}-${number}`) || []).filter(thread => thread.turns.length),
     }] : []);
   })).sort((left, right) => left.reference.page - right.reference.page);
   const noteGroups = Map.groupBy(annotations, ({ reference }) => {
@@ -707,6 +724,8 @@ function DocumentReader({ reader, onClose }) {
     if (expandedNote !== key) openSource(setReader, annotation.answer.sources[annotation.number - 1], annotation.answer);
   }
 
+  const noteLocation = item => ({ id: reader.id, page: item.reference.page, jump: uid(), citation: { messageId: item.answer.id, number: item.number }, showChat: true, messageId: item.answer.id });
+
   function editNote(annotation, patch) {
     update(previous => ({ ...previous, chats: previous.chats.map(chat => chat.id === annotation.chatId ? {
       ...chat, messages: chat.messages.map(message => message.id === annotation.answer.id && message.pdfNotes?.[annotation.number] ? {
@@ -721,7 +740,10 @@ function DocumentReader({ reader, onClose }) {
       const response = await fetch(`/api/documents/${reader.id}/annotated-file`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes: annotations.map(({ reference, question, answer, memo, status }) => ({ page: reference.page, region: reference.region, rects: reference.rects, excerpt: reference.text, question: question.content, answer: memo.trim() || answer.content, status })) }),
+        body: JSON.stringify({ notes: annotations.map(({ reference, question, answer, memo, status, side }) => ({
+          page: reference.page, region: reference.region, rects: reference.rects, excerpt: reference.text, question: question.content, answer: memo.trim() || answer.content, status,
+          side: side.flatMap(thread => thread.turns).filter(turn => turn.question.trim() && turn.answer.trim()).slice(0, 40),
+        })) }),
       });
       if (!response.ok) throw new Error((await response.json()).error || '필기 PDF를 만들 수 없어요.');
       const url = URL.createObjectURL(await response.blob());
@@ -765,12 +787,20 @@ function DocumentReader({ reader, onClose }) {
         <button type="button" className={key === expandedNote ? 'active' : ''} aria-expanded={key === expandedNote} onClick={() => toggleNoteGroup(key, group[0])}>
           <span>{group[0].reference.page}쪽</span><span>{group[0].question.content}</span>{group.some(item => item.status === 'confused') && <small className="note-status confused">헷갈려요</small>}{group.length > 1 && <small>{group.length}개</small>}<ChevronDown size={14} className="reader-note-arrow"/>
         </button>
-        {expandedNote === key && group.map(item => <article key={item.id} className="reader-note">
+        {expandedNote === key && group.map(item => <article key={item.id} className="reader-note" data-note-id={item.id}>
           {group.length > 1 && <strong>{item.question.content}</strong>}
           {item.reference.text && <blockquote>{item.reference.text}</blockquote>}
           <label>내 필기<textarea value={item.memo} onChange={event => editNote(item, { memo: event.target.value })} maxLength={1500} rows={2} placeholder="이해한 내용을 짧게 적어 보세요."/></label>
           <button type="button" className={`note-status ${item.status}`} aria-pressed={item.status === 'understood'} title={item.status === 'understood' ? '다시 헷갈려요로 바꾸기' : '이해했어요로 바꾸기'} onClick={() => editNote(item, { status: item.status === 'understood' ? 'confused' : 'understood' })}>{item.status === 'understood' ? <><Check size={13}/>이해했어요</> : <><CircleSlash size={13}/>헷갈려요</>}</button>
-          <button type="button" className="text-button" onClick={() => openChat(item.chatId, { id: reader.id, page: item.reference.page, jump: uid(), citation: { messageId: item.answer.id, number: item.number }, showChat: true, messageId: item.answer.id })}><MessageSquare size={14}/>대화에서 보기</button>
+          <button type="button" className="text-button" onClick={() => openChat(item.chatId, noteLocation(item))}><MessageSquare size={14}/>대화에서 보기</button>
+          {item.side.map(thread => <section key={thread.chatId} className="note-side" aria-label="옆 대화">
+            <strong><GitBranch size={13}/>옆 대화</strong>
+            {thread.turns.map((turn, index) => <div key={index} className="note-side-turn">
+              <p className="note-side-question">{turn.question}</p>
+              <p>{turn.answer.length > 240 ? `${turn.answer.slice(0, 240)}…` : turn.answer}</p>
+            </div>)}
+            <button type="button" className="text-button" onClick={() => { openChat(thread.parentId, noteLocation(item)); update({ branchId: thread.chatId }); }}><GitBranch size={14}/>옆 대화 열기</button>
+          </section>)}
         </article>)}
       </li>)}</ul>
     </div>}
