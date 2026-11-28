@@ -30,12 +30,19 @@ export function adopt(state, records) {
   return { ...state, ...Object.fromEntries(collections.map(kind => [kind, records[kind] || []])), workspaceId, activeChatId, branchId: open(state.branchId) };
 }
 
-// Margin notes the learner still marks 헷갈려요, as lines for the next question's context.
-export function confusedNotes(chats) {
-  const lines = chats.flatMap(chat => chat.messages.flatMap((answer, index) => Object.entries(answer.pdfNotes || {})
+// Margin notes the learner still marks 헷갈려요: where each sits and the question it answered.
+export function confusedSpots(chats) {
+  return chats.flatMap(chat => chat.messages.flatMap((answer, index) => Object.entries(answer.pdfNotes || {})
     .filter(([, note]) => note.status !== 'understood')
-    .map(([number]) => ({ page: answer.sources?.[number - 1]?.page, question: chat.messages[index - 1]?.content }))
-    .filter(item => item.page && item.question)
-    .map(item => `${item.page}쪽 ${item.question.replace(/\s+/g, ' ').slice(0, 80)}`)));
+    .map(([number]) => {
+      const source = answer.sources?.[number - 1];
+      return { chatId: chat.id, answerId: answer.id, number: Number(number), page: source?.page, documentId: source?.documentId, name: source?.name, question: chat.messages[index - 1]?.content };
+    })
+    .filter(item => item.page && item.question)));
+}
+
+// The same notes as lines for the next question's context.
+export function confusedNotes(chats) {
+  const lines = confusedSpots(chats).map(item => `${item.page}쪽 ${item.question.replace(/\s+/g, ' ').slice(0, 80)}`);
   return lines.length ? `아직 헷갈려하는 곳: ${lines.slice(-5).join('; ')}` : '';
 }

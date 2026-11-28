@@ -16,7 +16,7 @@ import { citationColor, citationPassage, citedSources, evidenceRange, evidenceTe
 import 'katex/dist/katex.min.css';
 import { PanelLeft, Home, CalendarDays, Search, Zap, Brain, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
 import { uid, dayKey, loadState, api, downloadJson, themeStorageKey, workspaceStorageKey } from './store';
-import { adopt, changes, confusedNotes, snapshot } from './records.js';
+import { adopt, changes, confusedNotes, confusedSpots, snapshot } from './records.js';
 import './styles.css';
 
 const WorkspaceContext = createContext(null);
@@ -633,6 +633,7 @@ function DocumentReader({ reader, onClose }) {
   const [error, setError] = useState('');
   const [showNotes, setShowNotes] = useState(false);
   const [expandedNote, setExpandedNote] = useState(null);
+  const [onlyConfused, setOnlyConfused] = useState(false);
   const [exporting, setExporting] = useState(false);
   const scrollRef = useRef(null);
   const fileUrl = `/api/documents/${reader.id}/file`;
@@ -682,6 +683,8 @@ function DocumentReader({ reader, onClose }) {
       : reference.text.normalize('NFC').replace(/\s+/g, ' ').trim();
     return `${reference.page}:${position}`;
   });
+  const confusedGroups = [...noteGroups].filter(([, group]) => group.some(item => item.status === 'confused'));
+  const shownGroups = onlyConfused ? confusedGroups : [...noteGroups];
   useEffect(() => {
     if (reader.region) setMode('original');
   }, [reader.jump, reader.region]);
@@ -790,7 +793,12 @@ function DocumentReader({ reader, onClose }) {
       </button>)}
     </div>}
     {showNotes && annotations.length > 0 && <div className="reader-notes">
-      <ul>{[...noteGroups].map(([key, group]) => <li key={key}>
+      <div className="reader-notes-filter" role="tablist" aria-label="필기 거르기">
+        <button type="button" role="tab" aria-selected={!onlyConfused} onClick={() => setOnlyConfused(false)}>전체 {annotations.length}</button>
+        <button type="button" role="tab" aria-selected={onlyConfused} onClick={() => setOnlyConfused(true)}>헷갈려요 {annotations.filter(item => item.status === 'confused').length}</button>
+      </div>
+      {onlyConfused && !confusedGroups.length && <p className="reader-notes-empty">헷갈려요로 남은 필기가 없어요.</p>}
+      <ul>{shownGroups.map(([key, group]) => <li key={key}>
         <button type="button" className={key === expandedNote ? 'active' : ''} aria-expanded={key === expandedNote} onClick={() => toggleNoteGroup(key, group[0])}>
           <span>{group[0].reference.page}쪽</span><span>{group[0].question.content}</span>{group.some(item => item.status === 'confused') && <small className="note-status confused">헷갈려요</small>}{group.length > 1 && <small>{group.length}개</small>}<ChevronDown size={14} className="reader-note-arrow"/>
         </button>
@@ -851,7 +859,23 @@ function CanvasPage() {
 function MemoryPage() {
   const { state, update, workspace, openChat } = useWorkspace();
   const memories = state.memories.filter(memory => memory.workspaceId === workspace.id);
-  return <div className="page"><div className="page-eyebrow"><Brain size={18}/>기억</div><h1>기억하고 싶은 내용을 모아 보세요.</h1><p className="page-subtitle">직접 선택해 저장한 구절을 다음 대화에 참고해요. 자동으로 기억에 추가하지 않아요.</p>{memories.length ? memories.map(memory => <article key={memory.id} className="memory-card"><textarea aria-label="저장한 기억" value={memory.content} rows={4} onChange={event => update(previous => ({ ...previous, memories: previous.memories.map(item => item.id === memory.id ? { ...item, content: event.target.value } : item) }))}/><footer><small>{memory.date}</small><button className="text-button" onClick={() => openChat(memory.chatId)}><MessageSquare size={14}/>원래 대화</button><IconButton icon={Trash2} label="기억 삭제" onClick={() => update(previous => ({ ...previous, memories: previous.memories.filter(item => item.id !== memory.id) }))}/></footer></article>) : <div className="empty-page"><Brain size={36} strokeWidth={1.3}/><h2>오래 간직할 생각을 위한 공간이에요.</h2><p>대화에서 기억하고 싶은 답변의 “기억하기”를 눌러 보세요.</p></div>}</div>;
+  // notes still marked 헷갈려요, newest first; the latest five also go with each question
+  const spots = confusedSpots(state.chats.filter(chat => chat.workspaceId === workspace.id)).toReversed();
+  const understood = spot => update(previous => ({ ...previous, chats: previous.chats.map(chat => chat.id === spot.chatId ? {
+    ...chat, messages: chat.messages.map(message => message.id === spot.answerId && message.pdfNotes?.[spot.number] ? {
+      ...message, pdfNotes: { ...message.pdfNotes, [spot.number]: { ...message.pdfNotes[spot.number], status: 'understood' } },
+    } : message),
+  } : chat) }));
+  const confused = spots.length > 0 && <section className="confused-spots" aria-label="아직 헷갈리는 곳">
+    <h2 className="section-title">아직 헷갈리는 곳 {spots.length}</h2>
+    <p className="confused-spots-help">필기에서 「헷갈려요」로 남은 곳이에요. 최근 5곳은 다음 질문에 함께 참고해요.</p>
+    <ul>{spots.map(spot => <li key={`${spot.answerId}-${spot.number}`}>
+      <span>{spot.name ? `${spot.name} · ` : ''}{spot.page}쪽</span><p>{spot.question}</p>
+      <button type="button" className="text-button" onClick={() => openChat(spot.chatId, spot.documentId ? { id: spot.documentId, page: spot.page, jump: uid(), citation: { messageId: spot.answerId, number: spot.number }, showChat: true, messageId: spot.answerId } : null)}><MessageSquare size={14}/>대화에서 보기</button>
+      <button type="button" className="text-button" onClick={() => understood(spot)}><Check size={14}/>이해했어요</button>
+    </li>)}</ul>
+  </section>;
+  return <div className="page"><div className="page-eyebrow"><Brain size={18}/>기억</div><h1>기억하고 싶은 내용을 모아 보세요.</h1><p className="page-subtitle">직접 선택해 저장한 구절을 다음 대화에 참고해요. 자동으로 기억에 추가하지 않아요.</p>{memories.length ? memories.map(memory => <article key={memory.id} className="memory-card"><textarea aria-label="저장한 기억" value={memory.content} rows={4} onChange={event => update(previous => ({ ...previous, memories: previous.memories.map(item => item.id === memory.id ? { ...item, content: event.target.value } : item) }))}/><footer><small>{memory.date}</small><button className="text-button" onClick={() => openChat(memory.chatId)}><MessageSquare size={14}/>원래 대화</button><IconButton icon={Trash2} label="기억 삭제" onClick={() => update(previous => ({ ...previous, memories: previous.memories.filter(item => item.id !== memory.id) }))}/></footer></article>) : <div className="empty-page"><Brain size={36} strokeWidth={1.3}/><h2>오래 간직할 생각을 위한 공간이에요.</h2><p>대화에서 기억하고 싶은 답변의 “기억하기”를 눌러 보세요.</p></div>}{confused}</div>;
 }
 
 function AppModal({ modal, onClose }) {

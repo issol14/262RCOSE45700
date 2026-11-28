@@ -230,6 +230,10 @@
 }
 
 .reader-notes > ul { list-style: none; margin: 0; padding: 4px 10px; }
+.reader-notes-filter { display: flex; gap: 6px; padding: 8px 15px 2px; }
+.reader-notes-filter button { padding: 4px 10px; border: 1px solid var(--lb-hairline); border-radius: 12px; font-size: 11px; color: var(--lb-text-sub); }
+.reader-notes-filter button[aria-selected='true'] { background: var(--lb-primary-weak); border-color: transparent; color: var(--lb-text); }
+.reader-notes-empty { margin: 0; padding: 8px 15px; color: var(--lb-text-sub); font-size: 11px; }
 .reader-notes li > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 5px; text-align: left; }
 .reader-notes li > button:hover { background: var(--lb-pressed); }
 .reader-notes li > button.active { background: var(--lb-primary-weak); border-radius: 5px; }

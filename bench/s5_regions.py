@@ -53,7 +53,8 @@ async def one(it):
             said = "\n".join(b for b, r in zip(chunk.get("blocks", []), chunk["rects"]) if r in c["rects"]) or chunk["text"]
             c["regions"] = parse.figures_near(c["rects"], figures, said)
         gold = [c for c in cited if c["page"] in it["pages"]]
-        row.update(cited=[{"page": c["page"], "regions": c["regions"]} for c in cited],
+        # chunk and rects are kept so the regions can be worked out again later without asking the model
+        row.update(cited=[{"page": c["page"], "chunk_id": c["chunk_id"], "rects": c["rects"], "regions": c["regions"]} for c in cited],
                    gold_cited=bool(gold), highlighted=any(c["regions"] for c in gold))
         if args.shots and gold:
             c = gold[0]
