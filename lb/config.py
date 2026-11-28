@@ -20,6 +20,12 @@ REMOTE_EMBED_MODEL = os.environ.get("LB_REMOTE_EMBED_MODEL", "furiosa-ai/bge-m3"
 REMOTE_RERANK_MODEL = os.environ.get("LB_REMOTE_RERANK_MODEL", "furiosa-ai/bge-reranker-v2-m3")
 
 CHUNK_CHARS = int(os.environ.get("LB_CHUNK_CHARS", 700))   # target chunk length (Korean chars)
+# Pages without a text layer (scans, text drawn as images) are read with OCR when a reader is available.
+# "off" keeps the old behaviour; otherwise the macOS Vision reader at OCR_BIN is used if present.
+OCR = os.environ.get("LB_OCR", "auto")
+OCR_BIN = Path(os.environ.get("LB_OCR_BIN", DATA / "bin" / "vision_ocr"))
+OCR_MIN_CHARS = 20       # a page with fewer extractable characters than this is OCR'd
+OCR_DPI = 200
 TOP_DENSE = 30
 TOP_BM25 = 30
 TOP_RERANK_IN = 20       # candidates passed to the reranker (per document)

@@ -102,3 +102,35 @@ def test_region_question_skips_the_gate_and_sends_the_image(pdf, llm):
     content = llm.calls[-1]["messages"][1]["content"]
     assert content[1]["image_url"]["url"].startswith("data:image/jpeg") and "p.3" in content[0]["text"]
     assert llm.calls[-1]["model"] == "vl"
+
+
+def test_ocr_lines_join_into_paragraph_blocks():
+    from lb.parse import _join_lines
+    lines = [("첫 줄", [0.1, 0.10, 0.8, 0.12]), ("이어진 줄", [0.1, 0.125, 0.7, 0.145]),
+             ("떨어진 문단", [0.1, 0.40, 0.6, 0.42]), ("옆 칸", [0.85, 0.425, 0.95, 0.445])]
+    blocks = _join_lines(lines)
+    assert [t for t, _ in blocks] == ["첫 줄\n이어진 줄", "떨어진 문단", "옆 칸"]
+    assert blocks[0][1] == [0.1, 0.10, 0.8, 0.145]
+
+
+def test_page_without_text_layer_is_read_by_ocr(tmp_path, monkeypatch):
+    import fitz
+    import pytest
+    from lb import config, parse
+    if not (config.DATA / "bin" / "vision_ocr").exists():
+        pytest.skip("macOS Vision reader not built (tools/vision_ocr.swift)")
+    src = fitz.open()
+    p = src.new_page()
+    p.insert_textbox(fitz.Rect(60, 80, 540, 200), "후계농 자금과 타 자금을 함께 쓰면 우대보증은 적용되지 않는다.",
+                     fontname="korea", fontsize=16)
+    pix = p.get_pixmap(dpi=150)
+    img = fitz.open()
+    img.new_page(width=p.rect.width, height=p.rect.height).insert_image(p.rect, pixmap=pix)
+    path = tmp_path / "scan.pdf"
+    img.save(path)
+    monkeypatch.setattr(config, "OCR", "auto")
+    monkeypatch.setattr(config, "OCR_BIN", config.DATA / "bin" / "vision_ocr")
+    chunks, n = parse.chunk_pdf(path)
+    assert n == 1 and chunks and chunks[0]["ocr"] and chunks[0]["page"] == 1
+    assert "우대보증" in chunks[0]["text"]
+    assert all(0 <= v <= 1 for r in chunks[0]["rects"] for v in r)
