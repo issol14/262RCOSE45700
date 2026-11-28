@@ -1,7 +1,8 @@
 // Later-feature counts on these screens, as PRD 4절 states them:
 //   S4  3 scenarios: ask about a chosen sentence -> a note stays at that spot, clicking it opens it again
 //   S6  3 scenarios: ask in the side chat and close it -> the main chat goes on where it was,
-//       and the side Q&A sits under the note at that spot (also after a reload)
+//       and the side Q&A sits under the note at that spot (also after a reload). A side answer the
+//       model withholds (S3) is still that Q&A and counts for S6; S6answered counts the answered ones
 //   S8  a document with 3+ note places -> every place is a PDF annotation in the download
 //   S7  (with S7_DIR) each HWP · HWPX · DOCX · PPTX file becomes a PDF and answers a question
 // Each scenario is recorded pass / fail with what was seen; a failed one does not stop the run.
@@ -164,7 +165,8 @@ for (const [i] of SPOTS.entries()) {
     await owner.getByRole('button', { name: '대화 이어가기' }).click();
     await page.locator(SIDE).waitFor({ timeout: 10000 });
     const sideAnswer = await ask(spot.side, SIDE);
-    if (await sideAnswer.locator('.answer-flag.abstained').count()) throw new Error('the side question was withheld');
+    // S6 is about where the side Q&A goes; a side answer the model withholds (S3) is still that Q&A, counted apart
+    spot.sideWithheld = (await sideAnswer.locator('.answer-flag.abstained').count()) > 0;
     await page.locator(SIDE).getByRole('button', { name: '이어진 대화 닫기' }).click();
     await page.locator(SIDE).waitFor({ state: 'detached', timeout: 5000 });
     const after = await where();
@@ -184,7 +186,7 @@ for (const [i] of SPOTS.entries()) {
     const listed = await page.locator('.reader-notes > ul > li > button').filter({ hasText: spot.side }).count();
     if (listed) throw new Error('the side answer is also listed as a note of its own');
     await shot(`s6-${i + 1}`);
-    return `answer stayed at y ${Math.round(before.y)}, scroll ${before.top} -> ${after.top}${scrolls ? '' : ' (the chat fits, nothing to scroll)'}; draft kept and sent to the main chat; side Q&A under the note on page ${spot.notePage}`;
+    return `${spot.sideWithheld ? 'side answer withheld by the model; ' : ''}answer stayed at y ${Math.round(before.y)}, scroll ${before.top} -> ${after.top}${scrolls ? '' : ' (the chat fits, nothing to scroll)'}; draft kept and sent to the main chat; side Q&A under the note on page ${spot.notePage}`;
   });
 }
 
@@ -292,6 +294,7 @@ const counts = {
   S4: `${passed('S4-')}/3`,
   S6: `${SPOTS.filter((_, i) => results.find(result => result.id === `S6-${i + 1}`)?.status === 'pass' && kept.has(i)).length}/3`,
   S8: `${placesInPdf}/${places}`,
+  S6answered: `${spots.filter(spot => spot?.sideChatId && !spot.sideWithheld).length}/3`,
   S6inS8: `${sideInPdf}/3`,
   ...(S7_DIR ? { S7: `${Object.values(s7.passed).reduce((a, b) => a + b, 0)}/${Object.values(s7.tried).reduce((a, b) => a + b, 0)}`,
     S7byFormat: Object.fromEntries(Object.entries(s7.tried).map(([format, n]) => [format, `${s7.passed[format] || 0}/${n}`])) } : {}),
