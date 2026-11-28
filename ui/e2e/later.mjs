@@ -7,7 +7,7 @@
 // Each scenario is recorded pass / fail with what was seen; a failed one does not stop the run.
 // usage: BASE=http://127.0.0.1:8000 PDF=<file> OUT=<result.json> PY=<python with PyMuPDF> [S7_DIR=<dir>] node e2e/later.mjs
 // Assumes an empty store and the e-commerce issue paper used for the rehearsal. With the stand-in
-// generation server (scripts/fake_llm.py) the run checks the screens only; its counts are not measurements.
+// generation server (one that always answers alike) the run checks the screens only; its counts are not measurements.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
 import { writeFile, readFile, mkdir } from 'node:fs/promises';
