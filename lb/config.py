@@ -21,6 +21,14 @@ REMOTE_RERANK_MODEL = os.environ.get("LB_REMOTE_RERANK_MODEL", "furiosa-ai/bge-r
 # the bge endpoints need no key; the Qwen3 embedding / reranker sit behind the LLM endpoint's key
 EMBED_API_KEY = os.environ.get("LB_EMBED_API_KEY")
 RERANK_API_KEY = os.environ.get("LB_RERANK_API_KEY")
+# LB_RERANKER=qwen: Qwen3-Reranker-8B on the course endpoint, with the LLM key. On Korean questions over
+# English lecture slides it ranks the gold slide far better than bge and clears the abstain gate (11/23 lab,
+# docs/learnnote in the brain task folder); about +0.5 s per question (20 passages), +1.6 s for 60.
+RERANKER = os.environ.get("LB_RERANKER", "bge")
+if RERANKER == "qwen":
+    RERANK_URL = RERANK_URL or "https://endpoint.access.furiosa.dev/v1/rerank"
+    REMOTE_RERANK_MODEL = "furiosa-ai/Qwen3-Reranker-8B"
+    RERANK_API_KEY = RERANK_API_KEY or os.environ.get("LB_LLM_API_KEY")
 
 CHUNK_CHARS = int(os.environ.get("LB_CHUNK_CHARS", 700))   # target chunk length (Korean chars)
 # Pages without a text layer (scans, text drawn as images) are read with OCR when a reader is available.
