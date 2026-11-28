@@ -6,6 +6,10 @@ from . import config, index, models
 MODES = ("dense", "hybrid", "hybrid_rerank")
 
 
+def _rerank_text(chunk):
+    return chunk.get("index_text", chunk["text"]) if config.RERANK_FIELD == "index_text" else chunk["text"]
+
+
 def _rrf(rank_lists, k=60):
     score = {}
     for ranks in rank_lists:
@@ -47,7 +51,7 @@ def retrieve(doc_id, queries, mode="hybrid_rerank", rerank_query=None, top_k=Non
     if on_pool:
         on_pool(len(cand))
     rq = rerank_query or queries[0]
-    s = models.rerank(rq, [idx.chunks[i]["text"] for i in cand])
+    s = models.rerank(rq, [_rerank_text(idx.chunks[i]) for i in cand])
     order = np.argsort(-s)[:top_k]
     return [{"chunk": idx.chunks[cand[j]], "rerank": float(s[j])} for j in order]
 
@@ -82,6 +86,6 @@ def retrieve_many(doc_ids, queries, rerank_query=None, top_k=None, on_pool=None)
         return []
     if on_pool:
         on_pool(len(pool))
-    s = models.rerank(rerank_query or queries[0], [ch["text"] for _, ch in pool])
+    s = models.rerank(rerank_query or queries[0], [_rerank_text(ch) for _, ch in pool])
     order = np.argsort(-s)[:top_k]
     return [{"chunk": pool[j][1], "rerank": float(s[j]), "doc_id": pool[j][0]} for j in order]

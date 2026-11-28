@@ -29,6 +29,10 @@ OCR = os.environ.get("LB_OCR", "auto")
 OCR_BIN = Path(os.environ.get("LB_OCR_BIN", DATA / "bin" / "vision_ocr"))
 OCR_MIN_CHARS = 20       # a page with fewer extractable characters than this is OCR'd
 OCR_DPI = 200
+# search-only text normalisation (lb/parse.py index_text); the reranker reads RERANK_FIELD
+INDEX_NORMALIZE = os.environ.get("LB_INDEX_NORMALIZE", "0") == "1"   # off: no measured gain (11/23)
+INDEX_SPACE_MIN = int(os.environ.get("LB_INDEX_SPACE_MIN", 8))   # 0 turns re-spacing off
+RERANK_FIELD = os.environ.get("LB_RERANK_FIELD", "text")         # "text" or "index_text"
 TOP_DENSE = 30
 TOP_BM25 = 30
 TOP_RERANK_IN = 20       # candidates passed to the reranker (per document)

@@ -31,6 +31,43 @@ def page_blocks(page):
     return out
 
 
+_kiwi = None
+
+
+def index_text(text: str) -> str:
+    """Text used for search only (embedding, BM25, optionally the reranker); the shown text stays.
+
+    PDFs exported from slides lose spaces between Korean words ("관련문서검색") and
+    vertical banners come out one syllable per line. Both hurt matching, so:
+    runs of 3+ single-syllable Hangul lines are joined, and Hangul runs of
+    INDEX_SPACE_MIN+ syllables without a space are re-spaced with Kiwi.
+    """
+    global _kiwi
+    if not config.INDEX_NORMALIZE:
+        return text
+    lines, out, run = text.split("\n"), [], []
+    for ln in lines + [None]:
+        if ln is not None and re.fullmatch(r"[가-힣]", ln.strip()):
+            run.append(ln.strip())
+            continue
+        if len(run) >= 3:
+            out.append("".join(run))
+        else:
+            out += run
+        run = []
+        if ln is not None:
+            out.append(ln)
+    s = "\n".join(out)
+    if config.INDEX_SPACE_MIN:
+        pat = re.compile(r"[가-힣]{%d,}" % config.INDEX_SPACE_MIN)
+        if pat.search(s):
+            if _kiwi is None:
+                from kiwipiepy import Kiwi
+                _kiwi = Kiwi()
+            s = pat.sub(lambda m: _kiwi.space(m.group(0), reset_whitespace=False), s)
+    return s
+
+
 def ocr_available() -> bool:
     return config.OCR != "off" and config.OCR_BIN.exists()
 
@@ -108,8 +145,12 @@ def chunk_pdf(path, on_page=None):
         def flush():
             nonlocal buf, rects, size
             if buf:
+                text = "\n".join(buf)
                 c = {"id": len(chunks), "page": pno + 1,
-                     "text": "\n".join(buf), "rects": rects, "blocks": list(buf)}
+                     "text": text, "rects": rects, "blocks": list(buf)}
+                it = index_text(text)
+                if it != text:
+                    c["index_text"] = it
                 if via_ocr:
                     c["ocr"] = True
                 chunks.append(c)

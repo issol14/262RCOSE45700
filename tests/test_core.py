@@ -134,3 +134,16 @@ def test_page_without_text_layer_is_read_by_ocr(tmp_path, monkeypatch):
     assert n == 1 and chunks and chunks[0]["ocr"] and chunks[0]["page"] == 1
     assert "우대보증" in chunks[0]["text"]
     assert all(0 <= v <= 1 for r in chunks[0]["rects"] for v in r)
+
+
+def test_index_text_joins_vertical_syllables_and_respaces_only_when_on(monkeypatch):
+    from lb import config
+    from lb.parse import index_text
+    raw = "달\n라\n지\n는\n세\n금\n관련문서검색과\nRetrieval-Augmented"
+    monkeypatch.setattr(config, "INDEX_NORMALIZE", False)
+    assert index_text(raw) == raw
+    monkeypatch.setattr(config, "INDEX_NORMALIZE", True)
+    monkeypatch.setattr(config, "INDEX_SPACE_MIN", 6)
+    out = index_text(raw)
+    assert out.splitlines()[0].replace(" ", "") == "달라지는세금"
+    assert "관련 문서" in out and "Retrieval-Augmented" in out
