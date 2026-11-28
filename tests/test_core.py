@@ -161,3 +161,29 @@ def test_reranker_switch_uses_qwen_on_the_endpoint_with_the_llm_key():
     default = subprocess.run([sys.executable, "-c", "from lb import config as c; print(c.RERANKER, c.REMOTE_RERANK_MODEL)"],
                              env={**env, "LB_RERANKER": "bge"}, capture_output=True, text=True, check=True).stdout.split()
     assert default == ["bge", "furiosa-ai/bge-reranker-v2-m3"]
+
+
+def test_page_neighbours_are_the_chunks_across_the_page_edge(monkeypatch):
+    chunks = [{"id": 0, "page": 1, "text": "a"}, {"id": 1, "page": 1, "text": "b"},
+              {"id": 2, "page": 2, "text": "c"}, {"id": 3, "page": 2, "text": "d"}, {"id": 4, "page": 3, "text": "e"}]
+    monkeypatch.setattr(index, "load", lambda d: type("I", (), {"chunks": chunks})())
+    ps = [{"chunk": chunks[1], "rerank": 0.9}, {"chunk": chunks[2], "rerank": 0.5}]
+    out = retrieve.add_page_neighbors(ps, "doc")
+    assert out[:2] == ps    # retrieved passages keep their numbers
+    # chunk 1 ends page 1 -> chunk 2 (already there); chunk 2 starts page 2 -> chunk 1 (there)
+    assert len(out) == 2
+    out = retrieve.add_page_neighbors([{"chunk": chunks[3], "rerank": 0.9}], "doc")
+    assert [(p["chunk"]["id"], p["rerank"], p.get("neighbor")) for p in out] == [(3, 0.9, None), (4, None, True)]
+
+
+def test_citation_moves_only_when_another_passage_clearly_supports_the_claim(monkeypatch):
+    from lb import models
+    ps = [{"chunk": {"id": i, "page": i + 1, "text": t}} for i, t in enumerate(["표지", "금융업 정의", "금융업 정의 반복"])]
+    scores = {"금융업은 자금 여수신 활동이다": [0.1, 0.9, 0.85], "이 문단은 표지 설명이다": [0.8, 0.2, 0.1]}
+    monkeypatch.setattr(models, "rerank", lambda q, docs: scores[q])
+    text = "금융업은 자금 여수신 활동이다 [1]. 이 문단은 표지 설명이다 [1]."
+    out, moved = generate.reselect_citations(text, ps, margin=0.1)
+    assert out == "금융업은 자금 여수신 활동이다 [2]. 이 문단은 표지 설명이다 [1]." and moved == 1
+    # within the margin (0.9 vs 0.85) the model's choice stays
+    out, moved = generate.reselect_citations("금융업은 자금 여수신 활동이다 [3].", ps, margin=0.1)
+    assert out == "금융업은 자금 여수신 활동이다 [3]." and moved == 0

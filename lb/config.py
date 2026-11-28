@@ -47,6 +47,13 @@ TOP_RERANK_IN = 20       # candidates passed to the reranker (per document)
 MAX_RERANK_POOL = 60     # cap for a space with several documents
 TOP_CONTEXT = 5          # passages given to the generator
 ABSTAIN_TAU = float(os.environ.get("LB_ABSTAIN_TAU", 0.01))  # min reranker score to answer: just above the highest dev negative (0.005)
+# S2 citation experiments (11/28), both off by default.
+# NEIGHBOR_PAGES: also give the generator the chunk just across each passage's page edge.
+# CITE_RESELECT: move a [n] to the passage the reranker finds supports its sentence better
+# by at least CITE_RESELECT_MARGIN; otherwise the model's choice stays.
+NEIGHBOR_PAGES = os.environ.get("LB_NEIGHBOR_PAGES", "0") == "1"
+CITE_RESELECT = os.environ.get("LB_CITE_RESELECT", "0") == "1"
+CITE_RESELECT_MARGIN = float(os.environ.get("LB_CITE_RESELECT_MARGIN", 0.1))
 
 MAX_UPLOAD_MB = 50
 
