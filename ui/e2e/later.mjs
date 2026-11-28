@@ -224,6 +224,29 @@ await run('S8', 'notes PDF holds every note place', async () => {
   return `${placesInPdf} of ${places} places as sticky notes (${notes.length} notes, ${annots.length - notes.length} other annotations); side Q&A in the PDF: ${sideInPdf}`;
 });
 
+// ---- S5 on the screen: a question about a figure outlines the figure region on the cited page.
+// The S5 count itself (10 table / figure questions) is bench/s5_regions.py.
+await run('S5-screen', 'a figure region is outlined at the cited spot', async () => {
+  await nav('문서');
+  await page.locator('.document-name').first().click();
+  await page.locator('.document-reader .textLayer span').first().waitFor({ timeout: 60000 });
+  await page.getByRole('button', { name: '문서에 질문' }).click();
+  const question = '그림 1의 소비자동향지수는 어떻게 변했나요?';
+  const answer = await ask(question);
+  if (await answer.locator('.answer-flag.abstained').count()) throw new Error('withheld');
+  const { message } = await lastAnswerRecord(question);
+  const numbers = [...new Set([...message.content.matchAll(/\[(\d+)\]/g)].map(match => +match[1]))];
+  const number = numbers.find(n => message.sources[n - 1]?.figures?.length);
+  if (!number) return `partial: the cited passages (${numbers.map(n => `p.${message.sources[n - 1]?.page}`).join(', ')}) carry no table or figure`;
+  const source = message.sources[number - 1];
+  await answer.locator('.answer-source-link').filter({ hasText: `[${number}]` }).first().click();
+  const box = page.locator(`.pdf-sheet[aria-label="${source.page}쪽 본문"] .pdf-highlight.figure[data-figure="citation-${number}"]`);
+  await box.first().waitFor({ state: 'visible', timeout: 30000 });
+  await page.waitForTimeout(600);
+  await shot('s5-screen');
+  return `[${number}] on page ${source.page}: ${await box.count()} region(s) outlined (${source.figures.map(figure => figure.kind).join(', ')})`;
+});
+
 // ---- S7: HWP · HWPX · DOCX · PPTX become a PDF and can be asked about. S7_DIR holds the files and
 // questions.json: [{ file, question, expect }]; `expect` is checked only with a real generation server.
 const s7 = { tried: {}, passed: {} };
