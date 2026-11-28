@@ -149,18 +149,20 @@ def test_index_text_joins_vertical_syllables_and_respaces_only_when_on(monkeypat
     assert "관련 문서" in out and "Retrieval-Augmented" in out
 
 
-def test_reranker_switch_uses_qwen_on_the_endpoint_with_the_llm_key():
+def test_reranker_defaults_to_qwen_on_the_endpoint_with_the_llm_key():
     import os
     import subprocess
     import sys
-    env = {k: v for k, v in os.environ.items() if k not in ("LB_RERANK_URL", "LB_RERANK_API_KEY")}
-    code = "from lb import config as c; print(c.RERANK_URL, c.REMOTE_RERANK_MODEL, c.RERANK_API_KEY == 'k-test')"
-    out = subprocess.run([sys.executable, "-c", code], env={**env, "LB_RERANKER": "qwen", "LB_LLM_API_KEY": "k-test"},
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("LB_RERANK", "LB_QWEN_RERANK"))}
+    code = "from lb import config as c; print(c.RERANKER, c.RERANK_URL, c.REMOTE_RERANK_MODEL, c.RERANK_API_KEY == 'k-test')"
+    # an .env that names the bge endpoint must not redirect the Qwen reranker there
+    out = subprocess.run([sys.executable, "-c", code], env={**env, "LB_RERANK_URL": "http://bge.example/v1/rerank", "LB_LLM_API_KEY": "k-test"},
                          capture_output=True, text=True, check=True).stdout.split()
-    assert out == ["https://endpoint.access.furiosa.dev/v1/rerank", "furiosa-ai/Qwen3-Reranker-8B", "True"]
-    default = subprocess.run([sys.executable, "-c", "from lb import config as c; print(c.RERANKER, c.REMOTE_RERANK_MODEL)"],
-                             env={**env, "LB_RERANKER": "bge"}, capture_output=True, text=True, check=True).stdout.split()
-    assert default == ["bge", "furiosa-ai/bge-reranker-v2-m3"]
+    assert out == ["qwen", "https://endpoint.access.furiosa.dev/v1/rerank", "furiosa-ai/Qwen3-Reranker-8B", "True"]
+    bge = subprocess.run([sys.executable, "-c", "from lb import config as c; print(c.RERANKER, c.RERANK_URL, c.REMOTE_RERANK_MODEL)"],
+                         env={**env, "LB_RERANKER": "bge", "LB_RERANK_URL": "http://bge.example/v1/rerank"},
+                         capture_output=True, text=True, check=True).stdout.split()
+    assert bge == ["bge", "http://bge.example/v1/rerank", "furiosa-ai/bge-reranker-v2-m3"]
 
 
 def test_page_neighbours_are_the_chunks_across_the_page_edge(monkeypatch):
