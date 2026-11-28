@@ -3,16 +3,18 @@
 //   S6  3 scenarios: ask in the side chat and close it -> the main chat goes on where it was,
 //       and the side Q&A sits under the note at that spot (also after a reload)
 //   S8  a document with 3+ note places -> every place is a PDF annotation in the download
+//   S7  (with S7_DIR) each HWP · HWPX · DOCX · PPTX file becomes a PDF and answers a question
 // Each scenario is recorded pass / fail with what was seen; a failed one does not stop the run.
-// usage: BASE=http://127.0.0.1:8000 PDF=<file> OUT=<result.json> PY=<python with PyMuPDF> node e2e/later.mjs
+// usage: BASE=http://127.0.0.1:8000 PDF=<file> OUT=<result.json> PY=<python with PyMuPDF> [S7_DIR=<dir>] node e2e/later.mjs
 // Assumes an empty store and the e-commerce issue paper used for the rehearsal. With the stand-in
 // generation server (scripts/fake_llm.py) the run checks the screens only; its counts are not measurements.
 import { chromium } from 'playwright';
 import { execFileSync } from 'node:child_process';
-import { writeFile, mkdir } from 'node:fs/promises';
+import { writeFile, readFile, mkdir } from 'node:fs/promises';
 
 const BASE = process.env.BASE ?? 'http://127.0.0.1:8000';
-const { PDF, OUT = 'later.json', SHOTS = 'shots-later', PY = 'python3' } = process.env;
+const { PDF, OUT = 'later.json', SHOTS = 'shots-later', PY = 'python3', S7_DIR } = process.env;
+const WORKSPACE = 'Later 기능 확인';
 if (!PDF) throw new Error('set PDF');
 const SPOTS = [
   { page: 2, pick: '양적 성장과 질적 변화', ask: '이게 무슨 뜻이에요?', side: '양적 성장과 질적 변화는 어떻게 달라요?', next: '방금 설명을 한 줄로 정리해 주세요.' },
@@ -92,7 +94,7 @@ async function noteCard(spot) {
 await run('setup', 'uploaded + indexed + opened', async () => {
   await page.goto(BASE);
   await page.getByRole('button', { name: '새 작업 공간' }).click();
-  await page.locator('.modal input').first().fill('Later 기능 확인');
+  await page.locator('.modal input').first().fill(WORKSPACE);
   await page.getByRole('button', { name: '작업 공간 만들기' }).click();
   await nav('문서');
   await page.locator('input[type=file]').setInputFiles(PDF);
@@ -222,12 +224,54 @@ await run('S8', 'notes PDF holds every note place', async () => {
   return `${placesInPdf} of ${places} places as sticky notes (${notes.length} notes, ${annots.length - notes.length} other annotations); side Q&A in the PDF: ${sideInPdf}`;
 });
 
+// ---- S7: HWP · HWPX · DOCX · PPTX become a PDF and can be asked about. S7_DIR holds the files and
+// questions.json: [{ file, question, expect }]; `expect` is checked only with a real generation server.
+const s7 = { tried: {}, passed: {} };
+if (S7_DIR) {
+  const items = JSON.parse(await readFile(`${S7_DIR}/questions.json`, 'utf8'));
+  const workspaceId = (await records()).workspaces.find(item => item.name === WORKSPACE)?.id;
+  for (const [i, item] of items.entries()) {
+    const format = item.file.split('.').pop().toUpperCase();
+    s7.tried[format] = (s7.tried[format] || 0) + 1;
+    const ok = await run(`S7-${i + 1}`, `${item.file} -> PDF, then a question`, async () => {
+      await nav('문서');
+      await page.locator('input[type=file]').setInputFiles(`${S7_DIR}/${item.file}`);
+      const row = page.locator('.document-row').filter({ hasText: item.file });
+      for (let t = 0; t < 960 && !(await row.count()); t += 1) {
+        const shown = page.locator('.toast [role=status]');
+        const toast = (await shown.count()) ? await shown.innerText() : '';
+        if (/올려 주세요|바꾸지 못했어요|열 수 없어요|읽을 수 없는/.test(toast)) throw new Error(`upload refused: ${toast}`);
+        await page.waitForTimeout(250);
+      }
+      const status = row.locator('.document-index-status');
+      for (let t = 0; t < 960 && !/검색 가능|실패/.test(await status.innerText()); t += 1) await page.waitForTimeout(250);
+      if (!(await status.innerText()).includes('검색 가능')) throw new Error(`not indexed: ${await status.innerText()}`);
+      const label = await row.locator('.document-name small').innerText();
+      if (!label.includes(`${format}에서 바꾼 PDF`)) throw new Error(`the row reads “${label}”`);
+      await row.locator('.document-name').click();
+      await page.locator('.document-reader .textLayer span').first().waitFor({ timeout: 60000 });
+      await page.getByRole('button', { name: '문서에 질문' }).click();
+      const answer = await ask(item.question);
+      if (await answer.locator('.answer-flag.abstained').count()) throw new Error('the question was withheld');
+      const { message } = await lastAnswerRecord(item.question);
+      const documentId = (await (await page.request.get(`${BASE}/api/documents?workspace=${encodeURIComponent(workspaceId)}`)).json()).find(document => document.name === item.file)?.id;
+      const pages = [...message.content.matchAll(/\[(\d+)\]/g)].map(match => message.sources[match[1] - 1]).filter(source => source?.documentId === documentId).map(source => source.page);
+      if (!pages.length) throw new Error('the answer cites nothing from this document');
+      const fake = message.content.includes('(가짜');
+      return `${label}; cited page ${[...new Set(pages)].join(',')}; ${fake ? 'fake generation: answer text not checked' : message.content.includes(item.expect) ? `states ${item.expect}` : `partial: does not state ${item.expect}`}`;
+    });
+    if (ok) s7.passed[format] = (s7.passed[format] || 0) + 1;
+  }
+}
+
 const passed = prefix => results.filter(result => result.id.startsWith(prefix) && /\d$/.test(result.id) && result.status === 'pass').length;
 const counts = {
   S4: `${passed('S4-')}/3`,
   S6: `${SPOTS.filter((_, i) => results.find(result => result.id === `S6-${i + 1}`)?.status === 'pass' && kept.has(i)).length}/3`,
   S8: `${placesInPdf}/${places}`,
   S6inS8: `${sideInPdf}/3`,
+  ...(S7_DIR ? { S7: `${Object.values(s7.passed).reduce((a, b) => a + b, 0)}/${Object.values(s7.tried).reduce((a, b) => a + b, 0)}`,
+    S7byFormat: Object.fromEntries(Object.entries(s7.tried).map(([format, n]) => [format, `${s7.passed[format] || 0}/${n}`])) } : {}),
 };
 const real = errors.filter(error => !/favicon/.test(error));
 await writeFile(OUT, JSON.stringify({ base: BASE, pdf: PDF.split('/').pop(), at: new Date().toISOString(), counts, results, consoleErrors: real }, null, 2));
