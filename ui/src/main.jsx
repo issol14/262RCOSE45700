@@ -16,7 +16,7 @@ import { citationColor, citationPassage, citedSources, evidenceRange, evidenceTe
 import 'katex/dist/katex.min.css';
 import { PanelLeft, Home, CalendarDays, Search, Zap, Brain, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
 import { uid, dayKey, loadState, api, downloadJson, themeStorageKey, workspaceStorageKey } from './store';
-import { adopt, changes, confusedNotes, snapshot } from './records.js';
+import { adopt, changes, confusedNotes, confusedSpots, snapshot } from './records.js';
 import './styles.css';
 
 const WorkspaceContext = createContext(null);
@@ -50,10 +50,13 @@ function Modal({ title, children, onClose, wide = false }) {
   return <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}><section ref={container} className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}><div className="modal-heading"><h2>{title}</h2><IconButton icon={X} label="창 닫기" onClick={onClose}/></div>{children}</section></div>;
 }
 
+// at phone width the sidebar lies over the page: a pick closes it, and so does a tap beside it
+const overlay = () => window.matchMedia('(max-width: 580px)').matches;
+
 function App() {
   const [state, setState] = useState(loadState);
   const [view, setView] = useState('Chat');
-  const [sidebar, setSidebar] = useState(() => window.innerWidth > 580);
+  const [sidebar, setSidebar] = useState(() => !overlay());
   const [modal, setModal] = useState(null);
   const [itemMenu, setItemMenu] = useState(null);
   const [toast, setToast] = useState(null);
@@ -257,7 +260,8 @@ function App() {
 
   return <WorkspaceContext.Provider value={context}><div className={`app-shell ${sidebar ? '' : 'sidebar-hidden'}`}>
     <header className="app-topbar"><div className="global-tools"><IconButton icon={PanelLeft} label="사이드바 전환" onClick={() => setSidebar(!sidebar)}/><IconButton icon={Home} label="홈" onClick={() => { setReader(null); setView('Workspaces'); }}/><IconButton icon={CalendarDays} label="일지" onClick={() => setView('Journal')}/><IconButton icon={Search} label="검색 (Ctrl+K 또는 ⌘K)" onClick={() => setModal('search')}/><IconButton icon={Zap} label="빠른 기록 (Ctrl+P 또는 ⌘P)" onClick={() => setModal('quick')}/><IconButton icon={Brain} label="기억" onClick={() => setView('Memory')}/></div><button className="breadcrumb workspace-crumb" onContextMenu={event => workspaceMenu(event, workspace)} onClick={() => setView('Workspaces')}><Folder size={18}/>{workspace.name}</button><ChevronRight size={15} className="muted"/><span className="breadcrumb current-crumb">{view === 'Chat' ? activeChat?.title || '새 대화' : viewLabels[view]}</span><span className="local-label"><span/>로컬 작업 공간</span></header>
-    {sidebar && <aside className="sidebar"><div className="sidebar-main"><nav>{['Workspaces', 'Journal', 'Notes', 'Documents', 'Tasks', 'Canvas', 'Concepts'].map(label => { const Icon = icons[label]; return <button key={viewLabels[label]} className={`nav-item ${view === label ? 'active' : ''}`} onClick={() => { setView(label); setReader(null); }}><Icon size={19} strokeWidth={1.7}/>{viewLabels[label]}{label === 'Tasks' && <span className="count">{state.tasks.filter(task => !task.done && task.workspaceId === workspace.id).length}</span>}</button>; })}</nav><div className="sidebar-section"><span>고정한 대화</span></div>{workspaceChats.filter(chat => chat.pinned).length ? workspaceChats.filter(chat => chat.pinned).map(chat => <button key={chat.id} className="recent-item" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}><Pin size={13}/>{chat.title}</button>) : <p className="sidebar-hint">아직 고정한 대화가 없어요</p>}<div className="sidebar-section"><span>최근 대화</span><IconButton icon={Plus} label="새 대화" onClick={() => createChat()}/></div>{workspaceChats.toReversed().slice(0, 8).map(chat => <button key={chat.id} className={`recent-item ${chat.id === state.activeChatId && view === 'Chat' ? 'selected' : ''}`} onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId && <GitBranch size={13}/>}<span>{chat.title}</span></button>)}<div className="sidebar-section"><span>작업 공간</span><IconButton icon={Plus} label="새 작업 공간" onClick={() => setModal('workspace')}/></div>{state.workspaces.map(item => <button key={item.id} className={`nav-item ${item.id === workspace.id ? 'active' : ''}`} onContextMenu={event => workspaceMenu(event, item)} onClick={() => openWorkspace(item)}><Folder size={19}/><span>{item.name}</span><ChevronRight size={16}/></button>)}</div><div className="sidebar-footer"><button className="profile" onClick={() => setModal('settings')}><span className="avatar">L</span><strong>LearnBoost</strong></button><IconButton icon={theme === 'dark' ? Sun : Moon} label="테마 변경" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}/><IconButton icon={Settings} label="설정" onClick={() => setModal('settings')}/></div><div className="sidebar-caption">생각을 잇는 공간</div></aside>}
+    {sidebar && overlay() && <div className="sidebar-backdrop" aria-hidden="true" onClick={() => setSidebar(false)}/>}
+    {sidebar && <aside className="sidebar" onClick={event => { if (overlay() && event.target.closest('.nav-item, .recent-item')) setSidebar(false); }}><div className="sidebar-main"><nav>{['Workspaces', 'Journal', 'Notes', 'Documents', 'Tasks', 'Canvas', 'Concepts'].map(label => { const Icon = icons[label]; return <button key={viewLabels[label]} className={`nav-item ${view === label ? 'active' : ''}`} onClick={() => { setView(label); setReader(null); }}><Icon size={19} strokeWidth={1.7}/>{viewLabels[label]}{label === 'Tasks' && <span className="count">{state.tasks.filter(task => !task.done && task.workspaceId === workspace.id).length}</span>}</button>; })}</nav><div className="sidebar-section"><span>고정한 대화</span></div>{workspaceChats.filter(chat => chat.pinned).length ? workspaceChats.filter(chat => chat.pinned).map(chat => <button key={chat.id} className="recent-item" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}><Pin size={13}/>{chat.title}</button>) : <p className="sidebar-hint">아직 고정한 대화가 없어요</p>}<div className="sidebar-section"><span>최근 대화</span><IconButton icon={Plus} label="새 대화" onClick={() => createChat()}/></div>{workspaceChats.toReversed().slice(0, 8).map(chat => <button key={chat.id} className={`recent-item ${chat.id === state.activeChatId && view === 'Chat' ? 'selected' : ''}`} onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId && <GitBranch size={13}/>}<span>{chat.title}</span></button>)}<div className="sidebar-section"><span>작업 공간</span><IconButton icon={Plus} label="새 작업 공간" onClick={() => setModal('workspace')}/></div>{state.workspaces.map(item => <button key={item.id} className={`nav-item ${item.id === workspace.id ? 'active' : ''}`} onContextMenu={event => workspaceMenu(event, item)} onClick={() => openWorkspace(item)}><Folder size={19}/><span>{item.name}</span><ChevronRight size={16}/></button>)}</div><div className="sidebar-footer"><button className="profile" onClick={() => setModal('settings')}><span className="avatar">L</span><strong>LearnBoost</strong></button><IconButton icon={theme === 'dark' ? Sun : Moon} label="테마 변경" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}/><IconButton icon={Settings} label="설정" onClick={() => setModal('settings')}/></div><div className="sidebar-caption">생각을 잇는 공간</div></aside>}
     <main className={`workspace-content ${view === 'Chat' ? 'chat-layout' : ''} ${reader ? 'has-reader' : ''} ${reader?.showChat ? 'reader-question-open' : ''}`} style={reader ? { '--reader-width': `${pdfWidth}%` } : undefined}>
       {view === 'Chat' ? <div className={`chat-dock ${reader ? 'reader-open' : ''}`}>
         {activeChat ? <ChatPane key={activeChat.id} chat={activeChat} jumpTo={reader?.messageId} covered={Boolean(reader && branchChat)}/> : <div className="empty-page"><h1>궁금한 것부터 시작해 보세요.</h1><button className="primary-button" onClick={() => createChat()}>대화 시작하기</button></div>}
@@ -434,11 +438,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
       {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
-        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button><button onClick={() => saveMemory(message.content)}><Brain size={14}/>기억하기</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
+        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions">{!side && <button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button>}<button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button><button onClick={() => saveMemory(message.content)}><Brain size={14}/>기억하기</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
       {busy && <article className="message assistant"><AnswerProgress steps={searchOnly ? ['문서에서 찾고 있어요'] : progress} busy/>{streamText && <div className="markdown"><AssistantMarkdown>{streamText}</AssistantMarkdown></div>}</article>}
     </div>
-    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><button onClick={() => actOnSelection(item => draftConcept(item.text))}><Brain size={15}/>개념 추가</button><IconButton icon={Brain} label="기억하기" onClick={() => actOnSelection(item => saveMemory(item.text))}/><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
+    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span>{!side && <button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button>}<button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><button onClick={() => actOnSelection(item => draftConcept(item.text))}><Brain size={15}/>개념 추가</button><IconButton icon={Brain} label="기억하기" onClick={() => actOnSelection(item => saveMemory(item.text))}/><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
     {error && <div className="inline-error" role="alert">{error}<button onClick={() => setModal('settings')}>연결 설정</button></div>}
     {chat.documentQuote && <div className="composer-quote-row">
       <DocumentQuoteButton quote={chat.documentQuote} onOpen={setReader}/>
@@ -539,12 +543,15 @@ function TasksPage() {
 }
 
 function DocumentsPage() {
-  const { documents, refreshDocuments, notify, setReader, showContextMenu, workspace } = useWorkspace();
+  const { documents, refreshDocuments, notify, setReader, showContextMenu, workspace, config } = useWorkspace();
   const [busy, setBusy] = useState('');
+  // S7: besides PDF, the formats the server turns into a PDF at upload
+  const formats = config.uploadFormats?.length ? config.uploadFormats : ['.pdf'];
+  const uploading = busy === 'upload' || busy === 'convert';
   const input = useRef(null);
   async function upload(file) {
     if (!file || busy) return;
-    setBusy('upload');
+    setBusy(file.name.toLowerCase().endsWith('.pdf') ? 'upload' : 'convert');
     try {
       const body = new FormData();
       body.append('file', file);
@@ -565,13 +572,13 @@ function DocumentsPage() {
   }
   return <div className="page documents-page">
     <div className="page-title"><h1>문서</h1><button className="primary-button" onClick={() => input.current?.click()} disabled={Boolean(busy)}><Upload size={16}/>문서 업로드</button></div>
-    <input ref={input} type="file" accept=".pdf" hidden onChange={event => upload(event.target.files[0])}/>
+    <input ref={input} type="file" accept={formats.join(',')} hidden onChange={event => upload(event.target.files[0])}/>
     <button className="upload-area" disabled={Boolean(busy)} onClick={() => input.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); upload(event.dataTransfer.files[0]); }}>
-      {busy === 'upload' ? <LoaderCircle className="spin" size={30}/> : <Upload size={30} strokeWidth={1.3}/>}
-      <strong>{busy === 'upload' ? '문서의 텍스트를 읽는 중이에요' : '파일을 끌어다 놓거나 눌러서 선택하세요'}</strong>
-      <span>PDF. 최대 50 MB</span>
+      {uploading ? <LoaderCircle className="spin" size={30}/> : <Upload size={30} strokeWidth={1.3}/>}
+      <strong>{busy === 'convert' ? '문서를 PDF로 바꾸고 텍스트를 읽는 중이에요' : uploading ? '문서의 텍스트를 읽는 중이에요' : '파일을 끌어다 놓거나 눌러서 선택하세요'}</strong>
+      <span>{formats.map(format => format.slice(1).toUpperCase()).join(' · ')}. 최대 {config.maxUploadMb || 50} MB{formats.length > 1 ? '. PDF가 아닌 파일은 PDF로 바꿔서 읽어요' : ''}</span>
     </button>
-    <p className="document-notice">원본 파일은 이 컴퓨터에 저장돼요. 파일을 올리면 검색에 사용할 텍스트를 Furiosa에 자동으로 보내요. 질문할 때는 관련 구절이나 선택한 영역을 보내요.</p>
+    <p className="document-notice">원본 파일은 이 컴퓨터에 저장돼요{formats.length > 1 ? '(PDF가 아닌 파일은 바꾼 PDF로)' : ''}. 파일을 올리면 검색에 사용할 텍스트를 Furiosa에 자동으로 보내요. 질문할 때는 관련 구절이나 선택한 영역을 보내요.</p>
     <div className="document-list">{documents.map(document => {
       const preparing = document.indexing || busy === document.id;
       const failed = document.indexStatus === 'failed';
@@ -583,7 +590,7 @@ function DocumentsPage() {
         { label: '문서 삭제', icon: Trash2, danger: true, action: () => removeDocument(document), disabled: Boolean(busy) || preparing },
       ])}>
         <div className="file-icon"><FileText size={24}/></div>
-        <button className="document-name" onClick={open}><strong>{document.name}</strong><small>{document.pages}쪽, {Math.ceil(document.size / 1024)} KB</small></button>
+        <button className="document-name" onClick={open}><strong>{document.name}</strong><small>{document.pages}쪽, {Math.ceil(document.size / 1024)} KB{document.sourceFormat ? ` · ${document.sourceFormat}에서 바꾼 PDF` : ''}</small></button>
         <span className={`document-index-status ${failed ? 'error-text' : document.indexed ? 'success-text' : 'muted'}`} role="status">
           {preparing && <LoaderCircle size={13} className="spin"/>}{status}
         </span>
@@ -626,6 +633,7 @@ function DocumentReader({ reader, onClose }) {
   const [error, setError] = useState('');
   const [showNotes, setShowNotes] = useState(false);
   const [expandedNote, setExpandedNote] = useState(null);
+  const [onlyConfused, setOnlyConfused] = useState(false);
   const [exporting, setExporting] = useState(false);
   const scrollRef = useRef(null);
   const fileUrl = `/api/documents/${reader.id}/file`;
@@ -638,18 +646,35 @@ function DocumentReader({ reader, onClose }) {
       .find(answer => answer.role === 'assistant' && citedSources(answer).some(({ source }) => source.documentId === reader.id));
   const citations = currentAnswer ? citedSources(currentAnswer).filter(({ source }) => source.documentId === reader.id) : [];
   const citationMarks = citations.flatMap(({ source, number }) => source.page === page ? [{
-    id: `citation-${number}`, text: citationPassage(currentAnswer, source, number), region: source.region, rects: source.rects, color: citationColor(number),
+    id: `citation-${number}`, text: citationPassage(currentAnswer, source, number), region: source.region, rects: source.rects, figures: source.figures, color: citationColor(number),
   }] : []);
   const target = reader.citation ? `citation-${reader.citation.number}` : 'selection';
   const highlights = reader.text || (reader.region && !reader.citation)
     ? [...citationMarks, { id: 'selection', text: reader.text, region: reader.region, color: citationColor(1) }]
     : citationMarks;
-  const annotations = chats.flatMap(chat => chat.messages.flatMap((answer, index) => {
+  // S6: a side chat's Q&A sits under the note of the answer it was opened from, at the spot it branched
+  // from (else that answer's first note here). One whose answer has no note here stays a chat of its own.
+  const sideThreads = new Map();
+  const folded = new Set();
+  for (const side of chats) {
+    const answer = side.parentId && chats.find(chat => chat.id === side.parentId)?.messages.find(message => message.id === side.sourceMessageId);
+    if (answer?.role !== 'assistant') continue;
+    const numbers = citedSources(answer).filter(({ source, number }) => source.documentId === reader.id && answer.pdfNotes?.[number]).map(({ number }) => number);
+    if (!numbers.length) continue;
+    const anchor = side.branchAnchor;
+    const at = anchor ? (answer.sources || []).findIndex(source => source.documentId === anchor.documentId && source.page === anchor.page && source.text === anchor.text) + 1 : 0;
+    const key = `${answer.id}-${numbers.includes(at) ? at : numbers[0]}`;
+    const turns = side.messages.flatMap((message, index) => message.role === 'assistant' && side.messages[index - 1]?.role === 'user' ? [{ question: side.messages[index - 1].content, answer: message.content }] : []);
+    folded.add(side.id);
+    sideThreads.set(key, [...(sideThreads.get(key) || []), { chatId: side.id, parentId: side.parentId, turns }]);
+  }
+  const annotations = chats.filter(chat => !folded.has(chat.id)).flatMap(chat => chat.messages.flatMap((answer, index) => {
     const question = chat.messages[index - 1];
     if (!answer.pdfNotes || answer.role !== 'assistant' || question?.role !== 'user') return [];
     return citedSources(answer).flatMap(({ source, number }) => source.documentId === reader.id && answer.pdfNotes[number] ? [{
       id: `${answer.id}-${number}`, chatId: chat.id, question, answer, number,
       reference: { ...source, text: citationPassage(answer, source, number) }, memo: answer.pdfNotes[number].memo, status: answer.pdfNotes[number].status === 'understood' ? 'understood' : 'confused',
+      side: (sideThreads.get(`${answer.id}-${number}`) || []).filter(thread => thread.turns.length),
     }] : []);
   })).sort((left, right) => left.reference.page - right.reference.page);
   const noteGroups = Map.groupBy(annotations, ({ reference }) => {
@@ -658,6 +683,8 @@ function DocumentReader({ reader, onClose }) {
       : reference.text.normalize('NFC').replace(/\s+/g, ' ').trim();
     return `${reference.page}:${position}`;
   });
+  const confusedGroups = [...noteGroups].filter(([, group]) => group.some(item => item.status === 'confused'));
+  const shownGroups = onlyConfused ? confusedGroups : [...noteGroups];
   useEffect(() => {
     if (reader.region) setMode('original');
   }, [reader.jump, reader.region]);
@@ -707,6 +734,8 @@ function DocumentReader({ reader, onClose }) {
     if (expandedNote !== key) openSource(setReader, annotation.answer.sources[annotation.number - 1], annotation.answer);
   }
 
+  const noteLocation = item => ({ id: reader.id, page: item.reference.page, jump: uid(), citation: { messageId: item.answer.id, number: item.number }, showChat: true, messageId: item.answer.id });
+
   function editNote(annotation, patch) {
     update(previous => ({ ...previous, chats: previous.chats.map(chat => chat.id === annotation.chatId ? {
       ...chat, messages: chat.messages.map(message => message.id === annotation.answer.id && message.pdfNotes?.[annotation.number] ? {
@@ -721,13 +750,16 @@ function DocumentReader({ reader, onClose }) {
       const response = await fetch(`/api/documents/${reader.id}/annotated-file`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notes: annotations.map(({ reference, question, answer, memo, status }) => ({ page: reference.page, region: reference.region, rects: reference.rects, excerpt: reference.text, question: question.content, answer: memo.trim() || answer.content, status })) }),
+        body: JSON.stringify({ notes: annotations.map(({ reference, question, answer, memo, status, side }) => ({
+          page: reference.page, region: reference.region, rects: reference.rects, excerpt: reference.text, question: question.content, answer: memo.trim() || answer.content, status,
+          side: side.flatMap(thread => thread.turns).filter(turn => turn.question.trim() && turn.answer.trim()).slice(0, 40),
+        })) }),
       });
       if (!response.ok) throw new Error((await response.json()).error || '필기 PDF를 만들 수 없어요.');
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${doc.name.replace(/\.pdf$/i, '')}-필기.pdf`;
+      link.download = `${doc.name.replace(/\.(pdf|docx|pptx|hwpx?)$/i, '')}-필기.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
@@ -751,7 +783,7 @@ function DocumentReader({ reader, onClose }) {
       <span className="reader-tools-spacer"/>
       {view === 'Chat' && <button className="reader-back-to-chat" onClick={() => setReader({ ...reader, showChat: true })}>대화 보기</button>}
       {view !== 'Chat' && doc?.indexed && <button onClick={() => startQuestion()}>문서에 질문</button>}
-      {doc && <><a className="reader-link" href={fileUrl} download={doc.name} aria-label="원본 내려받기" title="원본 내려받기"><Download size={15}/></a><a className="reader-link" href={isPdf ? `${fileUrl}#page=${page}` : fileUrl} target="_blank" rel="noreferrer" aria-label="원본 문서 열기" title="원본 문서 열기"><ExternalLink size={15}/></a></>}
+      {doc && <><a className="reader-link" href={fileUrl} download={doc.sourceFormat ? doc.name.replace(/\.[^.]+$/, '.pdf') : doc.name} aria-label={doc.sourceFormat ? 'PDF 내려받기' : '원본 내려받기'} title={doc.sourceFormat ? 'PDF 내려받기' : '원본 내려받기'}><Download size={15}/></a><a className="reader-link" href={isPdf ? `${fileUrl}#page=${page}` : fileUrl} target="_blank" rel="noreferrer" aria-label="원본 문서 열기" title="원본 문서 열기"><ExternalLink size={15}/></a></>}
     </div>
     {citations.length > 0 && <div className="reader-citations" aria-label="대화 출처">
       <strong>출처</strong>
@@ -761,16 +793,29 @@ function DocumentReader({ reader, onClose }) {
       </button>)}
     </div>}
     {showNotes && annotations.length > 0 && <div className="reader-notes">
-      <ul>{[...noteGroups].map(([key, group]) => <li key={key}>
+      <div className="reader-notes-filter" role="tablist" aria-label="필기 거르기">
+        <button type="button" role="tab" aria-selected={!onlyConfused} onClick={() => setOnlyConfused(false)}>전체 {annotations.length}</button>
+        <button type="button" role="tab" aria-selected={onlyConfused} onClick={() => setOnlyConfused(true)}>헷갈려요 {annotations.filter(item => item.status === 'confused').length}</button>
+      </div>
+      {onlyConfused && !confusedGroups.length && <p className="reader-notes-empty">헷갈려요로 남은 필기가 없어요.</p>}
+      <ul>{shownGroups.map(([key, group]) => <li key={key}>
         <button type="button" className={key === expandedNote ? 'active' : ''} aria-expanded={key === expandedNote} onClick={() => toggleNoteGroup(key, group[0])}>
           <span>{group[0].reference.page}쪽</span><span>{group[0].question.content}</span>{group.some(item => item.status === 'confused') && <small className="note-status confused">헷갈려요</small>}{group.length > 1 && <small>{group.length}개</small>}<ChevronDown size={14} className="reader-note-arrow"/>
         </button>
-        {expandedNote === key && group.map(item => <article key={item.id} className="reader-note">
+        {expandedNote === key && group.map(item => <article key={item.id} className="reader-note" data-note-id={item.id}>
           {group.length > 1 && <strong>{item.question.content}</strong>}
           {item.reference.text && <blockquote>{item.reference.text}</blockquote>}
           <label>내 필기<textarea value={item.memo} onChange={event => editNote(item, { memo: event.target.value })} maxLength={1500} rows={2} placeholder="이해한 내용을 짧게 적어 보세요."/></label>
           <button type="button" className={`note-status ${item.status}`} aria-pressed={item.status === 'understood'} title={item.status === 'understood' ? '다시 헷갈려요로 바꾸기' : '이해했어요로 바꾸기'} onClick={() => editNote(item, { status: item.status === 'understood' ? 'confused' : 'understood' })}>{item.status === 'understood' ? <><Check size={13}/>이해했어요</> : <><CircleSlash size={13}/>헷갈려요</>}</button>
-          <button type="button" className="text-button" onClick={() => openChat(item.chatId, { id: reader.id, page: item.reference.page, jump: uid(), citation: { messageId: item.answer.id, number: item.number }, showChat: true, messageId: item.answer.id })}><MessageSquare size={14}/>대화에서 보기</button>
+          <button type="button" className="text-button" onClick={() => openChat(item.chatId, noteLocation(item))}><MessageSquare size={14}/>대화에서 보기</button>
+          {item.side.map(thread => <section key={thread.chatId} className="note-side" aria-label="옆 대화">
+            <strong><GitBranch size={13}/>옆 대화</strong>
+            {thread.turns.map((turn, index) => <div key={index} className="note-side-turn">
+              <p className="note-side-question">{turn.question}</p>
+              <p>{turn.answer.length > 240 ? `${turn.answer.slice(0, 240)}…` : turn.answer}</p>
+            </div>)}
+            <button type="button" className="text-button" onClick={() => { openChat(thread.parentId, noteLocation(item)); update({ branchId: thread.chatId }); }}><GitBranch size={14}/>옆 대화 열기</button>
+          </section>)}
         </article>)}
       </li>)}</ul>
     </div>}
@@ -814,7 +859,23 @@ function CanvasPage() {
 function MemoryPage() {
   const { state, update, workspace, openChat } = useWorkspace();
   const memories = state.memories.filter(memory => memory.workspaceId === workspace.id);
-  return <div className="page"><div className="page-eyebrow"><Brain size={18}/>기억</div><h1>기억하고 싶은 내용을 모아 보세요.</h1><p className="page-subtitle">직접 선택해 저장한 구절을 다음 대화에 참고해요. 자동으로 기억에 추가하지 않아요.</p>{memories.length ? memories.map(memory => <article key={memory.id} className="memory-card"><textarea aria-label="저장한 기억" value={memory.content} rows={4} onChange={event => update(previous => ({ ...previous, memories: previous.memories.map(item => item.id === memory.id ? { ...item, content: event.target.value } : item) }))}/><footer><small>{memory.date}</small><button className="text-button" onClick={() => openChat(memory.chatId)}><MessageSquare size={14}/>원래 대화</button><IconButton icon={Trash2} label="기억 삭제" onClick={() => update(previous => ({ ...previous, memories: previous.memories.filter(item => item.id !== memory.id) }))}/></footer></article>) : <div className="empty-page"><Brain size={36} strokeWidth={1.3}/><h2>오래 간직할 생각을 위한 공간이에요.</h2><p>대화에서 기억하고 싶은 답변의 “기억하기”를 눌러 보세요.</p></div>}</div>;
+  // notes still marked 헷갈려요, newest first; the latest five also go with each question
+  const spots = confusedSpots(state.chats.filter(chat => chat.workspaceId === workspace.id)).toReversed();
+  const understood = spot => update(previous => ({ ...previous, chats: previous.chats.map(chat => chat.id === spot.chatId ? {
+    ...chat, messages: chat.messages.map(message => message.id === spot.answerId && message.pdfNotes?.[spot.number] ? {
+      ...message, pdfNotes: { ...message.pdfNotes, [spot.number]: { ...message.pdfNotes[spot.number], status: 'understood' } },
+    } : message),
+  } : chat) }));
+  const confused = spots.length > 0 && <section className="confused-spots" aria-label="아직 헷갈리는 곳">
+    <h2 className="section-title">아직 헷갈리는 곳 {spots.length}</h2>
+    <p className="confused-spots-help">필기에서 「헷갈려요」로 남은 곳이에요. 최근 5곳은 다음 질문에 함께 참고해요.</p>
+    <ul>{spots.map(spot => <li key={`${spot.answerId}-${spot.number}`}>
+      <span>{spot.name ? `${spot.name} · ` : ''}{spot.page}쪽</span><p>{spot.question}</p>
+      <button type="button" className="text-button" onClick={() => openChat(spot.chatId, spot.documentId ? { id: spot.documentId, page: spot.page, jump: uid(), citation: { messageId: spot.answerId, number: spot.number }, showChat: true, messageId: spot.answerId } : null)}><MessageSquare size={14}/>대화에서 보기</button>
+      <button type="button" className="text-button" onClick={() => understood(spot)}><Check size={14}/>이해했어요</button>
+    </li>)}</ul>
+  </section>;
+  return <div className="page"><div className="page-eyebrow"><Brain size={18}/>기억</div><h1>기억하고 싶은 내용을 모아 보세요.</h1><p className="page-subtitle">직접 선택해 저장한 구절을 다음 대화에 참고해요. 자동으로 기억에 추가하지 않아요.</p>{memories.length ? memories.map(memory => <article key={memory.id} className="memory-card"><textarea aria-label="저장한 기억" value={memory.content} rows={4} onChange={event => update(previous => ({ ...previous, memories: previous.memories.map(item => item.id === memory.id ? { ...item, content: event.target.value } : item) }))}/><footer><small>{memory.date}</small><button className="text-button" onClick={() => openChat(memory.chatId)}><MessageSquare size={14}/>원래 대화</button><IconButton icon={Trash2} label="기억 삭제" onClick={() => update(previous => ({ ...previous, memories: previous.memories.filter(item => item.id !== memory.id) }))}/></footer></article>) : <div className="empty-page"><Brain size={36} strokeWidth={1.3}/><h2>오래 간직할 생각을 위한 공간이에요.</h2><p>대화에서 기억하고 싶은 답변의 “기억하기”를 눌러 보세요.</p></div>}{confused}</div>;
 }
 
 function AppModal({ modal, onClose }) {

@@ -227,9 +227,30 @@ await run(12, 'notes list -> jump to note', async () => {
 
 await run(13, 'note filter (헷갈려요)', async () => {
   if (!noteRows) throw new Error('no notes listed');
-  const filter = await page.locator('.reader-notes > button, .reader-notes [role=tab]', { hasText: '헷갈려요' }).count();
-  if (!filter) return `n/a: no filter button on these screens; each row carries a 헷갈려요 badge instead (${confusedRows} of ${noteRows} marked)`;
-  return `${confusedRows} confused of ${noteRows}`;
+  const filter = page.locator('.reader-notes [role=tab]', { hasText: '헷갈려요' });
+  if (!(await filter.count())) return `n/a: no filter button on these screens; each row carries a 헷갈려요 badge instead (${confusedRows} of ${noteRows} marked)`;
+  // mark the open row's notes understood so the filter has something to leave out, then put them back
+  const flip = async from => {
+    let flipped = 0;
+    for (const button = page.locator(`.reader-note .note-status.${from}`); await button.count(); flipped += 1) {
+      await button.first().click();
+      await page.waitForTimeout(100);
+    }
+    return flipped;
+  };
+  const flipped = await flip('confused');
+  const confusedNow = await page.locator('.reader-notes > ul > li > button .note-status.confused').count();
+  await filter.click();
+  const shown = await page.locator('.reader-notes > ul > li').count();
+  const marked = await page.locator('.reader-notes > ul > li > button .note-status.confused').count();
+  await shot('13-note-filter');
+  await page.locator('.reader-notes [role=tab]', { hasText: '전체' }).click();
+  await flip('understood');
+  if (confusedNow >= noteRows) throw new Error('marking a note understood left every row marked 헷갈려요');
+  if (shown !== confusedNow || marked !== shown) throw new Error(`the filter shows ${shown} rows (${marked} marked) for ${confusedNow} confused`);
+  const back = await page.locator('.reader-notes > ul > li > button .note-status.confused').count();
+  if (back !== confusedRows) throw new Error(`after marking it 헷갈려요 again ${back} rows are marked, not ${confusedRows}`);
+  return `${confusedRows} confused of ${noteRows}; with the open row's ${flipped} note(s) marked understood the filter shows just the other ${shown}`;
 });
 
 await run(14, 'note -> its answer in the chat', async () => {
@@ -260,9 +281,11 @@ await run(15, 'memory saved; confused spots listed', async () => {
   const saved = (await records()).memories;
   if (!saved.some(memory => memory.content === Q.memory)) throw new Error('the memory is not in the saved records');
   await shot('15-memory');
-  const listed = await page.locator('.memory-card', { hasText: '헷갈' }).count();
+  const listed = await page.locator('.confused-spots li').count();
   const sent = chatBodies.at(-1)?.context || '';
-  return `partial: memory saved on the server; confused spots are not listed on the memory page (${listed} shown) — they are sent with each question instead (context of the last question ${sent.includes('헷갈') || sent.length ? `${sent.length} chars` : 'empty'})`;
+  if (!confusedRows) return `n/a: memory saved on the server; no note is still marked 헷갈려요 (${listed} listed)`;
+  if (!listed) throw new Error('memory saved, but the confused spots are not listed on the memory page');
+  return `memory saved on the server; ${listed} confused spot(s) listed on the memory page, also sent with each question (${sent.length} chars of context)`;
 });
 
 await run(16, 'new chat starts clean', async () => {

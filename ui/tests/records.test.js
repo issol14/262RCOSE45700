@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adopt, changes, confusedNotes, snapshot } from '../src/records.js';
+import { adopt, changes, confusedNotes, confusedSpots, snapshot } from '../src/records.js';
 
 const state = () => ({
   workspaceId: 'w1', activeChatId: 'c1', branchId: null,
@@ -40,4 +40,12 @@ test('notes still marked confusing become context, understood ones do not', () =
   ] }];
   assert.equal(confusedNotes(chats), '아직 헷갈려하는 곳: 2쪽 TTFT가 왜 길어지나요');
   assert.equal(confusedNotes([{ messages: [] }]), '');
+});
+
+test('the memory page lists each confusing note with the place to reopen it', () => {
+  const chats = [{ id: 'c1', messages: [
+    { role: 'user', content: '체리슈머는 뭐예요?' },
+    { id: 'a1', role: 'assistant', sources: [{ page: 3, documentId: 'd1', name: '이슈페이퍼' }, { page: 5 }], pdfNotes: { 1: { memo: '' }, 2: { memo: '', status: 'understood' } } },
+  ] }];
+  assert.deepEqual(confusedSpots(chats), [{ chatId: 'c1', answerId: 'a1', number: 1, page: 3, documentId: 'd1', name: '이슈페이퍼', question: '체리슈머는 뭐예요?' }]);
 });

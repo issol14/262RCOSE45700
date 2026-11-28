@@ -7,6 +7,8 @@ from lb import generate, index, pipeline, retrieve
 from lb.index import BM25
 from lb.parse import chunk_pdf
 
+from .conftest import make_table_pdf
+
 
 def test_chunks_stay_on_one_page_and_carry_normalized_boxes(pdf):
     chunks, n_pages = chunk_pdf(pdf)
@@ -189,3 +191,27 @@ def test_citation_moves_only_when_another_passage_clearly_supports_the_claim(mon
     # within the margin (0.9 vs 0.85) the model's choice stays
     out, moved = generate.reselect_citations("금융업은 자금 여수신 활동이다 [3].", ps, margin=0.1)
     assert out == "금융업은 자금 여수신 활동이다 [3]." and moved == 0
+
+
+def test_a_table_is_found_and_only_the_blocks_beside_it_point_at_it(tmp_path):
+    import fitz
+    from lb.parse import figures_near, page_blocks, page_figures
+    page = fitz.open(make_table_pdf(tmp_path / "표.pdf"))[0]
+    figures = page_figures(page)
+    assert [f["kind"] for f in figures] == ["table"]
+    x0, y0, x1, y1 = figures[0]["rect"]
+    assert abs(x0 - 60 / 595) < 0.02 and abs(y0 - 325 / 842) < 0.02 and abs(x1 - 540 / 595) < 0.02 and abs(y1 - 445 / 842) < 0.02
+    near = {text.split()[0]: bool(figures_near([rect], figures)) for text, rect in page_blocks(page)}
+    assert near["표"] and near["2020년"]                  # the caption right above, a cell inside
+    assert not near["본문"] and not near["맺음말"]          # paragraphs well away from it
+
+
+def test_a_passage_that_names_a_table_by_its_caption_points_at_it(tmp_path):
+    import fitz
+    from lb.parse import figure_labels, figures_near, page_figures
+    figures = page_figures(fitz.open(make_table_pdf(tmp_path / "표.pdf"))[0])
+    assert figures[0].get("label") == "표1"             # from the caption right above it
+    far = [[0.1, 0.83, 0.9, 0.9]]                        # the closing paragraph, well below the table
+    assert figures_near(far, figures, "[표 1]에서 보듯 시장이 커졌다")
+    assert not figures_near(far, figures, "그림 1에서 보듯") and not figures_near(far, figures, "목표 1개, 대표 1명")
+    assert figure_labels("Figure 2와 <그림3>, Table 4") == {"그림2", "그림3", "표4"}

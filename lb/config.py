@@ -59,6 +59,11 @@ CITE_RESELECT = os.environ.get("LB_CITE_RESELECT", "0") == "1"
 CITE_RESELECT_MARGIN = float(os.environ.get("LB_CITE_RESELECT_MARGIN", 0.1))
 
 MAX_UPLOAD_MB = 50
+# S7: DOCX · PPTX are turned into PDF with LibreOffice when it is installed (LB_SOFFICE names it when it
+# is not on PATH); LB_HWP=1 also takes HWP · HWPX, which need the H2Orestart extension (README).
+SOFFICE = os.environ.get("LB_SOFFICE")
+SOFFICE_PROFILE = Path(os.environ.get("LB_SOFFICE_PROFILE", DATA / "soffice"))   # LibreOffice profile (and its extensions)
+HWP = os.environ.get("LB_HWP", "0") == "1"
 
 # Answer models a learner may pick per question.
 # The configured default always comes first; the bench never reads this list.

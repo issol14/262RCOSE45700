@@ -93,6 +93,23 @@ def make_pdf(path, pages=PAGES):
     return path
 
 
+def make_table_pdf(path):
+    """One page: a paragraph, a captioned 4 x 3 ruled table at (60, 325)-(540, 445), a closing paragraph."""
+    doc = fitz.open()
+    p = doc.new_page()   # 595 x 842
+    p.insert_textbox(fitz.Rect(60, 60, 540, 120), "본문 문단은 표와 떨어져 있다. 이 문단에는 영역이 붙지 않는다.", fontname="korea", fontsize=12)
+    p.insert_textbox(fitz.Rect(60, 300, 540, 320), "표 1. 연도별 시장 규모", fontname="korea", fontsize=11)
+    x, y, cw, rh = 60, 325, 160, 30
+    for r in range(4):
+        for c in range(3):
+            p.draw_rect(fitz.Rect(x + c * cw, y + r * rh, x + (c + 1) * cw, y + (r + 1) * rh), color=(0, 0, 0), width=0.8)
+            p.insert_textbox(fitz.Rect(x + c * cw + 4, y + r * rh + 8, x + (c + 1) * cw - 4, y + (r + 1) * rh), f"{2020 + r}년 {c}", fontname="korea", fontsize=10)
+    p.insert_textbox(fitz.Rect(60, 700, 540, 760), "맺음말 문단도 표와 떨어져 있다. 여기에도 영역이 붙지 않는다.", fontname="korea", fontsize=12)
+    doc.save(path)
+    doc.close()
+    return path
+
+
 @pytest.fixture
 def pdf(tmp_path):
     return make_pdf(tmp_path / "lecture.pdf")
