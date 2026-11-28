@@ -18,6 +18,9 @@ EMBED_URL = os.environ.get("LB_EMBED_URL")
 RERANK_URL = os.environ.get("LB_RERANK_URL")
 REMOTE_EMBED_MODEL = os.environ.get("LB_REMOTE_EMBED_MODEL", "furiosa-ai/bge-m3")
 REMOTE_RERANK_MODEL = os.environ.get("LB_REMOTE_RERANK_MODEL", "furiosa-ai/bge-reranker-v2-m3")
+# the bge endpoints need no key; the Qwen3 embedding / reranker sit behind the LLM endpoint's key
+EMBED_API_KEY = os.environ.get("LB_EMBED_API_KEY")
+RERANK_API_KEY = os.environ.get("LB_RERANK_API_KEY")
 
 CHUNK_CHARS = int(os.environ.get("LB_CHUNK_CHARS", 700))   # target chunk length (Korean chars)
 # Pages without a text layer (scans, text drawn as images) are read with OCR when a reader is available.
