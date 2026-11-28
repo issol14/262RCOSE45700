@@ -189,3 +189,27 @@ def test_citation_moves_only_when_another_passage_clearly_supports_the_claim(mon
     # within the margin (0.9 vs 0.85) the model's choice stays
     out, moved = generate.reselect_citations("금융업은 자금 여수신 활동이다 [3].", ps, margin=0.1)
     assert out == "금융업은 자금 여수신 활동이다 [3]." and moved == 0
+
+
+def test_a_table_is_found_and_goes_with_the_chunk_that_holds_it(tmp_path):
+    import fitz
+    doc = fitz.open()
+    p = doc.new_page()   # 595 x 842
+    p.insert_textbox(fitz.Rect(60, 60, 540, 120), "본문 문단은 표와 떨어져 있다. 이 문단에는 영역이 붙지 않는다.", fontname="korea", fontsize=12)
+    p.insert_textbox(fitz.Rect(60, 300, 540, 320), "표 1. 연도별 시장 규모", fontname="korea", fontsize=11)
+    x, y, cw, rh = 60, 325, 160, 30
+    for r in range(4):
+        for c in range(3):
+            p.draw_rect(fitz.Rect(x + c * cw, y + r * rh, x + (c + 1) * cw, y + (r + 1) * rh), color=(0, 0, 0), width=0.8)
+            p.insert_textbox(fitz.Rect(x + c * cw + 4, y + r * rh + 8, x + (c + 1) * cw - 4, y + (r + 1) * rh), f"{2020 + r}년 {c}", fontname="korea", fontsize=10)
+    p.insert_textbox(fitz.Rect(60, 700, 540, 760), "맺음말 문단도 표와 떨어져 있다. 여기에도 영역이 붙지 않는다.", fontname="korea", fontsize=12)
+    path = tmp_path / "표.pdf"
+    doc.save(path)
+    from lb.parse import page_figures
+    figures = page_figures(fitz.open(path)[0])
+    assert [f["kind"] for f in figures] == ["table"]
+    x0, y0, x1, y1 = figures[0]["rect"]
+    assert abs(x0 - 60 / 595) < 0.02 and abs(y0 - 325 / 842) < 0.02 and abs(x1 - 540 / 595) < 0.02 and abs(y1 - 445 / 842) < 0.02
+    chunks, _ = chunk_pdf(path)
+    with_table = [c for c in chunks if c.get("figures")]
+    assert with_table and all("표" in c["text"] or "2020년" in c["text"] for c in with_table)

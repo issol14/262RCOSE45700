@@ -153,6 +153,7 @@
 .pdf-highlights { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
 .pdf-highlight { position: absolute; background: color-mix(in srgb, var(--highlight) 58%, transparent); border-radius: 2px; }
 .pdf-highlight.region { background: color-mix(in srgb, var(--highlight) 24%, transparent); border: 2px solid var(--highlight); }
+.pdf-highlight.figure { background: color-mix(in srgb, var(--highlight) 10%, transparent); border-style: dashed; }
 .pdf-region-picker, .pdf-marked-region { position: absolute; z-index: 2; }
 .pdf-region-picker { inset: 0; cursor: crosshair; touch-action: none; }
 .pdf-marked-region { border: 2px solid var(--lb-marker-strong); background: color-mix(in srgb, var(--lb-marker) 25%, transparent); pointer-events: none; }

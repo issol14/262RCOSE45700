@@ -641,7 +641,7 @@ function DocumentReader({ reader, onClose }) {
       .find(answer => answer.role === 'assistant' && citedSources(answer).some(({ source }) => source.documentId === reader.id));
   const citations = currentAnswer ? citedSources(currentAnswer).filter(({ source }) => source.documentId === reader.id) : [];
   const citationMarks = citations.flatMap(({ source, number }) => source.page === page ? [{
-    id: `citation-${number}`, text: citationPassage(currentAnswer, source, number), region: source.region, rects: source.rects, color: citationColor(number),
+    id: `citation-${number}`, text: citationPassage(currentAnswer, source, number), region: source.region, rects: source.rects, figures: source.figures, color: citationColor(number),
   }] : []);
   const target = reader.citation ? `citation-${reader.citation.number}` : 'selection';
   const highlights = reader.text || (reader.region && !reader.citation)

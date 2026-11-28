@@ -11,7 +11,7 @@ import time
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from lb import config, generate, index, pipeline, region, retrieve, store
+from lb import config, generate, index, parse, pipeline, region, retrieve, store
 
 from .common import DOCS, id_ok, models, read_json
 from .concepts import profile_text, valid_profile
@@ -85,9 +85,12 @@ def _sources(res, names):
         chunk = next((c for c in index.load(r["doc_id"]).chunks if c["id"] == r["chunk_id"]), None)
         if chunk is None:
             continue
+        rects = cited[n]["rects"] if n in cited else chunk["rects"]
+        # S5: the tables and figures next to those blocks are outlined as regions
+        figures = parse.figures_near(rects, chunk.get("figures", []))
         out.append({"documentId": r["doc_id"], "name": names.get(r["doc_id"], "문서"), "page": chunk["page"],
-                    "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"],
-                    "rects": cited[n]["rects"] if n in cited else chunk["rects"]})
+                    "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"], "rects": rects,
+                    **({"figures": figures} if figures else {})})
     return out
 
 

@@ -69,6 +69,7 @@ function PdfPage({ pdf, PageTextLayer, pageNumber, width, zoom, highlights, targ
   const [runs, setRuns] = useState(null);
   const [size, setSize] = useState(null);
   const [marks, setMarks] = useState([]);
+  const [figures, setFigures] = useState([]);
   const [markers, setMarkers] = useState([]);
   useEffect(() => {
     if (!width) return;
@@ -104,7 +105,7 @@ function PdfPage({ pdf, PageTextLayer, pageNumber, width, zoom, highlights, targ
   }, [pdf, PageTextLayer, pageNumber, width, zoom, onError]);
 
   useEffect(() => {
-    if (!runs) { setMarks([]); setMarkers([]); return; }
+    if (!runs) { setMarks([]); setFigures([]); setMarkers([]); return; }
     const sheet = textRoot.current.getBoundingClientRect();
     const text = runs.map(run => run.map.normalized).join('');
     // rects ([x0, y0, x1, y1], 0..1 of the page) are the cited blocks as the backend parsed them
@@ -116,6 +117,10 @@ function PdfPage({ pdf, PageTextLayer, pageNumber, width, zoom, highlights, targ
     }] : passageBoxes(runs, text, reference.text, sheet);
     const nextMarks = highlights.flatMap(mark => referenceBoxes(mark).map((box, index) => ({ ...mark, box, index })));
     setMarks(nextMarks);
+    // S5: tables and figures next to the cited blocks, outlined as regions
+    setFigures(highlights.flatMap(mark => (mark.figures || []).map(({ rect: [x0, y0, x1, y1] }, index) => ({
+      ...mark, index, box: { left: x0 * sheet.width, top: y0 * sheet.height, width: (x1 - x0) * sheet.width, height: (y1 - y0) * sheet.height },
+    }))));
     const items = anchors.flatMap(anchor => {
       const box = referenceBoxes(anchor.reference)[0];
       return box ? [{ ...anchor, top: box.top }] : [];
@@ -141,7 +146,7 @@ function PdfPage({ pdf, PageTextLayer, pageNumber, width, zoom, highlights, targ
 
   return <div className="pdf-sheet" style={size || undefined} aria-label={`${pageNumber}쪽 본문`} aria-busy={!runs}>
     <canvas ref={canvas} aria-hidden="true"/>
-    <div className="pdf-highlights" aria-hidden="true">{marks.map(mark => <div key={`${mark.id}:${mark.index}`} data-highlight={mark.id} className={`pdf-highlight ${mark.region ? 'region' : ''}`} style={{ ...mark.box, '--highlight': mark.color }}/>)}</div>
+    <div className="pdf-highlights" aria-hidden="true">{marks.map(mark => <div key={`${mark.id}:${mark.index}`} data-highlight={mark.id} className={`pdf-highlight ${mark.region ? 'region' : ''}`} style={{ ...mark.box, '--highlight': mark.color }}/>)}{figures.map(mark => <div key={`${mark.id}:figure:${mark.index}`} data-figure={mark.id} className="pdf-highlight region figure" style={{ ...mark.box, '--highlight': mark.color }}/>)}</div>
     <div ref={textRoot} className="textLayer"/>
     {runs && <PdfRegion region={region} drawing={drawing} onRegion={onRegion}/>}
     {runs && !drawing && markers.map(item => <button key={item.id} type="button" className="pdf-note-marker" title={item.label} aria-label={item.label} style={{ top: item.top }} onClick={item.open}>{item.count}</button>)}

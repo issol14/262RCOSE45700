@@ -31,6 +31,72 @@ def page_blocks(page):
     return out
 
 
+def _area(r):
+    return max(0.0, r[2] - r[0]) * max(0.0, r[3] - r[1])
+
+
+def _inside(inner, outer, slack=0.01):
+    return inner[0] >= outer[0] - slack and inner[1] >= outer[1] - slack and inner[2] <= outer[2] + slack and inner[3] <= outer[3] + slack
+
+
+def page_figures(page):
+    """S5: tables and figures of one page, [{kind, rect}] with rect normalized [x0, y0, x1, y1].
+
+    Tables are what PyMuPDF's table finder returns; figures are raster images and clusters of
+    vector drawing (charts) that take a fair part of the page and are not mostly text (a framed
+    paragraph is not a figure). The content of a figure is not interpreted."""
+    w, h = page.rect.width, page.rect.height
+    if not w or not h:
+        return []
+    texts = [[b[0] / w, b[1] / h, b[2] / w, b[3] / h] for b in page.get_text("blocks") if b[6] == 0 and b[4].strip()]
+    found = []
+
+    def add(box, kind):
+        r = [max(0.0, box[0] / w), max(0.0, box[1] / h), min(1.0, box[2] / w), min(1.0, box[3] / h)]
+        if r[2] - r[0] < 0.12 or r[3] - r[1] < 0.04 or _area(r) < 0.015 or _area(r) > 0.9:
+            return
+        if kind != "table":
+            covered = sum(_area([max(r[0], t[0]), max(r[1], t[1]), min(r[2], t[2]), min(r[3], t[3])]) for t in texts)
+            if covered > 0.45 * _area(r):
+                return
+        found.append({"kind": kind, "rect": [round(v, 4) for v in r]})
+
+    try:
+        for t in page.find_tables().tables:
+            if t.row_count >= 2 and t.col_count >= 2:
+                add(t.bbox, "table")
+    except Exception:   # the table finder gives up on some drawings; the page still has its text
+        pass
+    for im in page.get_image_info():
+        add(im["bbox"], "image")
+    try:
+        for r in page.cluster_drawings():
+            add(tuple(r), "chart")
+    except Exception:
+        pass
+    keep = []
+    for f in sorted(found, key=lambda f: _area(f["rect"]), reverse=True):
+        if not any(_inside(f["rect"], k["rect"]) for k in keep):
+            keep.append(f)
+    return keep
+
+
+def figures_near(rects, figures):
+    """The figures a chunk speaks for: those its text sits in (table cells, chart labels) or
+    right above or below (a caption)."""
+    out = []
+    for f in figures:
+        x0, y0, x1, y1 = f["rect"]
+        for r in rects:
+            overlap_x = min(r[2], x1) - max(r[0], x0)
+            inside = overlap_x > 0 and min(r[3], y1) - max(r[1], y0) > 0
+            caption = overlap_x > 0.5 * min(r[2] - r[0], x1 - x0) and (0 <= y0 - r[3] < 0.03 or 0 <= r[1] - y1 < 0.03)
+            if inside or caption:
+                out.append(f)
+                break
+    return out
+
+
 _kiwi = None
 
 
@@ -175,6 +241,13 @@ def chunk_pdf(path, on_page=None):
                 rects.append(rect)
                 size += len(piece)
         flush()
+        # S5: tables and figures go with the chunks that speak for them (the text stays as it is)
+        page_chunks = [c for c in chunks if c["page"] == pno + 1]
+        figures = page_figures(page) if page_chunks else []
+        for c in page_chunks:
+            near = figures_near(c["rects"], figures)
+            if near:
+                c["figures"] = near
         if on_page:
             on_page(pno + 1, doc.page_count)
     n_pages = doc.page_count
