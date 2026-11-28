@@ -539,12 +539,15 @@ function TasksPage() {
 }
 
 function DocumentsPage() {
-  const { documents, refreshDocuments, notify, setReader, showContextMenu, workspace } = useWorkspace();
+  const { documents, refreshDocuments, notify, setReader, showContextMenu, workspace, config } = useWorkspace();
   const [busy, setBusy] = useState('');
+  // S7: besides PDF, the formats the server turns into a PDF at upload
+  const formats = config.uploadFormats?.length ? config.uploadFormats : ['.pdf'];
+  const uploading = busy === 'upload' || busy === 'convert';
   const input = useRef(null);
   async function upload(file) {
     if (!file || busy) return;
-    setBusy('upload');
+    setBusy(file.name.toLowerCase().endsWith('.pdf') ? 'upload' : 'convert');
     try {
       const body = new FormData();
       body.append('file', file);
@@ -565,13 +568,13 @@ function DocumentsPage() {
   }
   return <div className="page documents-page">
     <div className="page-title"><h1>문서</h1><button className="primary-button" onClick={() => input.current?.click()} disabled={Boolean(busy)}><Upload size={16}/>문서 업로드</button></div>
-    <input ref={input} type="file" accept=".pdf" hidden onChange={event => upload(event.target.files[0])}/>
+    <input ref={input} type="file" accept={formats.join(',')} hidden onChange={event => upload(event.target.files[0])}/>
     <button className="upload-area" disabled={Boolean(busy)} onClick={() => input.current?.click()} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); upload(event.dataTransfer.files[0]); }}>
-      {busy === 'upload' ? <LoaderCircle className="spin" size={30}/> : <Upload size={30} strokeWidth={1.3}/>}
-      <strong>{busy === 'upload' ? '문서의 텍스트를 읽는 중이에요' : '파일을 끌어다 놓거나 눌러서 선택하세요'}</strong>
-      <span>PDF. 최대 50 MB</span>
+      {uploading ? <LoaderCircle className="spin" size={30}/> : <Upload size={30} strokeWidth={1.3}/>}
+      <strong>{busy === 'convert' ? '문서를 PDF로 바꾸고 텍스트를 읽는 중이에요' : uploading ? '문서의 텍스트를 읽는 중이에요' : '파일을 끌어다 놓거나 눌러서 선택하세요'}</strong>
+      <span>{formats.map(format => format.slice(1).toUpperCase()).join(' · ')}. 최대 {config.maxUploadMb || 50} MB{formats.length > 1 ? '. PDF가 아닌 파일은 PDF로 바꿔서 읽어요' : ''}</span>
     </button>
-    <p className="document-notice">원본 파일은 이 컴퓨터에 저장돼요. 파일을 올리면 검색에 사용할 텍스트를 Furiosa에 자동으로 보내요. 질문할 때는 관련 구절이나 선택한 영역을 보내요.</p>
+    <p className="document-notice">원본 파일은 이 컴퓨터에 저장돼요{formats.length > 1 ? '(PDF가 아닌 파일은 바꾼 PDF로)' : ''}. 파일을 올리면 검색에 사용할 텍스트를 Furiosa에 자동으로 보내요. 질문할 때는 관련 구절이나 선택한 영역을 보내요.</p>
     <div className="document-list">{documents.map(document => {
       const preparing = document.indexing || busy === document.id;
       const failed = document.indexStatus === 'failed';
@@ -583,7 +586,7 @@ function DocumentsPage() {
         { label: '문서 삭제', icon: Trash2, danger: true, action: () => removeDocument(document), disabled: Boolean(busy) || preparing },
       ])}>
         <div className="file-icon"><FileText size={24}/></div>
-        <button className="document-name" onClick={open}><strong>{document.name}</strong><small>{document.pages}쪽, {Math.ceil(document.size / 1024)} KB</small></button>
+        <button className="document-name" onClick={open}><strong>{document.name}</strong><small>{document.pages}쪽, {Math.ceil(document.size / 1024)} KB{document.sourceFormat ? ` · ${document.sourceFormat}에서 바꾼 PDF` : ''}</small></button>
         <span className={`document-index-status ${failed ? 'error-text' : document.indexed ? 'success-text' : 'muted'}`} role="status">
           {preparing && <LoaderCircle size={13} className="spin"/>}{status}
         </span>
@@ -749,7 +752,7 @@ function DocumentReader({ reader, onClose }) {
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
       link.href = url;
-      link.download = `${doc.name.replace(/\.pdf$/i, '')}-필기.pdf`;
+      link.download = `${doc.name.replace(/\.(pdf|docx|pptx|hwpx?)$/i, '')}-필기.pdf`;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (failure) {
@@ -773,7 +776,7 @@ function DocumentReader({ reader, onClose }) {
       <span className="reader-tools-spacer"/>
       {view === 'Chat' && <button className="reader-back-to-chat" onClick={() => setReader({ ...reader, showChat: true })}>대화 보기</button>}
       {view !== 'Chat' && doc?.indexed && <button onClick={() => startQuestion()}>문서에 질문</button>}
-      {doc && <><a className="reader-link" href={fileUrl} download={doc.name} aria-label="원본 내려받기" title="원본 내려받기"><Download size={15}/></a><a className="reader-link" href={isPdf ? `${fileUrl}#page=${page}` : fileUrl} target="_blank" rel="noreferrer" aria-label="원본 문서 열기" title="원본 문서 열기"><ExternalLink size={15}/></a></>}
+      {doc && <><a className="reader-link" href={fileUrl} download={doc.sourceFormat ? doc.name.replace(/\.[^.]+$/, '.pdf') : doc.name} aria-label={doc.sourceFormat ? 'PDF 내려받기' : '원본 내려받기'} title={doc.sourceFormat ? 'PDF 내려받기' : '원본 내려받기'}><Download size={15}/></a><a className="reader-link" href={isPdf ? `${fileUrl}#page=${page}` : fileUrl} target="_blank" rel="noreferrer" aria-label="원본 문서 열기" title="원본 문서 열기"><ExternalLink size={15}/></a></>}
     </div>
     {citations.length > 0 && <div className="reader-citations" aria-label="대화 출처">
       <strong>출처</strong>

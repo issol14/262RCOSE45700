@@ -6,7 +6,7 @@ import fitz
 import pytest
 from fastapi.testclient import TestClient
 
-from lb import config
+from lb import config, convert
 from server import chat as chat_api
 from server.app import app
 
@@ -79,6 +79,45 @@ def test_upload_rejects_what_it_cannot_read(client, tmp_path):
     blank.new_page()
     assert "스캔" in post("scan.pdf", blank.tobytes()).json()["error"]
     assert client.post("/api/documents", files={"file": ("a.pdf", b"x", "application/pdf")}).status_code == 422
+
+
+def _docx(paragraphs):
+    """A minimal Word file, written by hand so the test needs no extra package."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    parts = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>'
+        + "".join(f"<w:p><w:r><w:t>{escape(p)}</w:t></w:r></w:p>" for p in paragraphs) + "</w:body></w:document>",
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, xml in parts.items():
+            z.writestr(name, xml)
+    return out.getvalue()
+
+
+@pytest.mark.skipif(not convert.soffice(), reason="LibreOffice is not installed")
+def test_a_word_file_is_turned_into_a_pdf_and_read_like_one(client, tmp_path):
+    assert ".docx" in client.get("/api/config").json()["uploadFormats"]
+    path = tmp_path / "메모.docx"
+    path.write_bytes(_docx(["재정렬은 검색으로 모은 후보 문단을 질문과 함께 다시 읽어 순서를 매기는 단계다. " * 3,
+                            "보류 판정은 재정렬 점수가 기준보다 낮으면 답하지 않는 규칙이다. " * 3]))
+    d = upload(client, path)
+    assert d["indexed"] and d["name"] == "메모.docx" and d["sourceFormat"] == "DOCX" and d["extension"] == ".pdf", d
+    assert client.get(f"/api/documents/{d['id']}/file").content[:4] == b"%PDF"
+    assert "재정렬" in "".join(c["text"] for c in client.get(f"/api/documents/{d['id']}/text").json())
+    r = client.post("/api/documents", data={"workspace": WS}, files={"file": ("깨진.docx", b"not a word file", "application/octet-stream")})
+    assert r.status_code in (400, 422) and "error" in r.json()
+    if not config.HWP:
+        r = client.post("/api/documents", data={"workspace": WS}, files={"file": ("공문.hwp", b"x", "application/octet-stream")})
+        assert r.status_code == 400 and "DOCX" in r.json()["error"]
 
 
 def test_documents_belong_to_their_workspace(client, doc, tmp_path, llm):
