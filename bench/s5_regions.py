@@ -4,8 +4,8 @@ at the cited spot on the gold page.
 Each question is asked of its document. With --generate the answer's citations are used (the
 app's abstain gate applies); without it the top passage stands in for the citation and no
 generation call is made. On a cited passage of a gold page, the regions the app would outline
-are the tables and figures (lb.parse.page_figures) next to the blocks the claim draws on
-(lb.parse.figures_near). They are computed from the PDF here, so indexes built before S5 work.
+are the tables and figures (lb.parse.page_figures) next to the blocks the claim draws on or named
+by them ("[그림1]에서처럼", lb.parse.figures_near). They are computed from the PDF here, so indexes built before S5 work.
 Which table is "the" evidence is not judged: the set gives the gold page, not a region.
 
     python -m bench.s5_regions --tag s5-dev                      # retrieval only
@@ -49,7 +49,9 @@ async def one(it):
     try:
         for c in cited:
             figures = parse.page_figures(pdf[c["page"] - 1])
-            c["regions"] = parse.figures_near(c["rects"], figures)
+            chunk = chunk_of(it["doc_id"], c["chunk_id"])
+            said = "\n".join(b for b, r in zip(chunk.get("blocks", []), chunk["rects"]) if r in c["rects"]) or chunk["text"]
+            c["regions"] = parse.figures_near(c["rects"], figures, said)
         gold = [c for c in cited if c["page"] in it["pages"]]
         row.update(cited=[{"page": c["page"], "regions": c["regions"]} for c in cited],
                    gold_cited=bool(gold), highlighted=any(c["regions"] for c in gold))

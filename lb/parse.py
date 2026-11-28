@@ -39,6 +39,15 @@ def _inside(inner, outer, slack=0.01):
     return inner[0] >= outer[0] - slack and inner[1] >= outer[1] - slack and inner[2] <= outer[2] + slack and inner[3] <= outer[3] + slack
 
 
+# "그림 1", "[표3]", "Figure 2": the label a caption gives a figure and a sentence uses to point at it
+_LABEL = re.compile(r"(?<![가-힣A-Za-z])(그림|표|Figure|Fig\.?|Table)\s*(\d+)")
+
+
+def figure_labels(text):
+    """The figure labels named in a text, as {"그림1", "표3"} (Figure / Fig. count as 그림, Table as 표)."""
+    return {("표" if k in ("표", "Table") else "그림") + n for k, n in _LABEL.findall(text or "")}
+
+
 def page_figures(page):
     """S5: tables and figures of one page, [{kind, rect}] with rect normalized [x0, y0, x1, y1].
 
@@ -49,7 +58,8 @@ def page_figures(page):
     w, h = page.rect.width, page.rect.height
     if not w or not h:
         return []
-    texts = [[b[0] / w, b[1] / h, b[2] / w, b[3] / h] for b in page.get_text("blocks") if b[6] == 0 and b[4].strip()]
+    blocks = [([b[0] / w, b[1] / h, b[2] / w, b[3] / h], b[4]) for b in page.get_text("blocks") if b[6] == 0 and b[4].strip()]
+    texts = [r for r, _ in blocks]
     found = []
 
     def add(box, kind):
@@ -79,14 +89,26 @@ def page_figures(page):
     for f in sorted(found, key=lambda f: _area(f["rect"]), reverse=True):
         if not any(_inside(f["rect"], k["rect"]) for k in keep):
             keep.append(f)
+    for f in keep:   # a caption right above or below gives the figure its label
+        x0, y0, x1, y1 = f["rect"]
+        for r, text in blocks:
+            beside = min(r[2], x1) - max(r[0], x0) > 0 and (0 <= y0 - r[3] < 0.03 or 0 <= r[1] - y1 < 0.03)
+            labels = figure_labels(text.split("\n")[0]) if beside else set()
+            if labels:
+                f["label"] = sorted(labels)[0]
+                break
     return keep
 
 
-def figures_near(rects, figures):
-    """The figures a chunk speaks for: those its text sits in (table cells, chart labels) or
-    right above or below (a caption)."""
+def figures_near(rects, figures, text=""):
+    """The figures a passage speaks for: those its blocks sit in (table cells, chart labels) or right
+    above or below (a caption), and those it names by their caption's label ("[그림1]에서처럼")."""
+    named = figure_labels(text)
     out = []
     for f in figures:
+        if f.get("label") in named:
+            out.append(f)
+            continue
         x0, y0, x1, y1 = f["rect"]
         for r in rects:
             overlap_x = min(r[2], x1) - max(r[0], x0)

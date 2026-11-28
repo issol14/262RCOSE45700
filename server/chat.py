@@ -100,8 +100,9 @@ def _sources(res, names):
         if chunk is None:
             continue
         rects = cited[n]["rects"] if n in cited else chunk["rects"]
-        # S5: the tables and figures next to those blocks are outlined as regions
-        figures = parse.figures_near(rects, _page_figures(r["doc_id"], chunk["page"]))
+        # S5: the tables and figures next to those blocks, or named by them ("[그림1]에서처럼"), are outlined
+        said = "\n".join(b for b, br in zip(chunk.get("blocks", []), chunk["rects"]) if br in rects) or chunk["text"]
+        figures = parse.figures_near(rects, _page_figures(r["doc_id"], chunk["page"]), said)
         out.append({"documentId": r["doc_id"], "name": names.get(r["doc_id"], "문서"), "page": chunk["page"],
                     "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"], "rects": rects,
                     **({"figures": figures} if figures else {})})

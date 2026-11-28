@@ -204,3 +204,14 @@ def test_a_table_is_found_and_only_the_blocks_beside_it_point_at_it(tmp_path):
     near = {text.split()[0]: bool(figures_near([rect], figures)) for text, rect in page_blocks(page)}
     assert near["표"] and near["2020년"]                  # the caption right above, a cell inside
     assert not near["본문"] and not near["맺음말"]          # paragraphs well away from it
+
+
+def test_a_passage_that_names_a_table_by_its_caption_points_at_it(tmp_path):
+    import fitz
+    from lb.parse import figure_labels, figures_near, page_figures
+    figures = page_figures(fitz.open(make_table_pdf(tmp_path / "표.pdf"))[0])
+    assert figures[0].get("label") == "표1"             # from the caption right above it
+    far = [[0.1, 0.83, 0.9, 0.9]]                        # the closing paragraph, well below the table
+    assert figures_near(far, figures, "[표 1]에서 보듯 시장이 커졌다")
+    assert not figures_near(far, figures, "그림 1에서 보듯") and not figures_near(far, figures, "목표 1개, 대표 1명")
+    assert figure_labels("Figure 2와 <그림3>, Table 4") == {"그림2", "그림3", "표4"}

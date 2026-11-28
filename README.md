@@ -52,7 +52,7 @@ tests/     서버 테스트 (엔드포인트 없이)
 | Retrieve | dense 30 + BM25 30 → RRF → Qwen3-Reranker-8B로 20개 재정렬 → 상위 5 (`LB_RERANKER=bge`면 bge-reranker-v2-m3) | `lb/retrieve.py` |
 | Gate | 재정렬 최고 점수 < τ(0.01)면 생성 없이 보류 | `lb/pipeline.py` |
 | Generate | 질문 유형별 설명 틀 + [n] 인용 | `lb/generate.py` |
-| Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로. 그 블록 옆의 표(표 찾기) · 그림(이미지 · 도형 묶음)은 테두리 영역으로 — 답이 처음 인용한 쪽에서만 찾고 기억해 둔다(쪽당 30–100ms라 색인 때 모든 쪽을 보지 않는다) | `lb/generate.py` · `lb/parse.py` · `server/chat.py` |
+| Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로. 그 블록 옆의 표(표 찾기) · 그림(이미지 · 도형 묶음)과, 블록이 「[그림1]에서처럼」처럼 캡션 번호로 가리키는 표 · 그림은 테두리 영역으로 — 답의 출처 쪽이 처음 나올 때 찾고 기억해 둔다(쪽당 30–100ms라 색인 때 모든 쪽을 보지 않는다) | `lb/generate.py` · `lb/parse.py` · `server/chat.py` |
 | Store | SQLite. 작업 공간별 문서, 그리고 기록(대화 · 필기 · 노트 · 할 일 · 캔버스 · 기억 · 개념) | `lb/store.py` |
 
 ### API
