@@ -46,13 +46,13 @@ tests/     서버 테스트 (엔드포인트 없이)
 | 단계 | 구현 | 위치 |
 |---|---|---|
 | Convert | DOCX · PPTX는 올릴 때 LibreOffice 헤드리스로 PDF로 바꿈(한 번에 하나, 원본은 남기지 않음) | `lb/convert.py` |
-| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화. 글자 층이 없는 쪽은 macOS Vision OCR로 읽음(맥에서만). 쪽마다 표(표 찾기) · 그림(이미지 · 도형 묶음) 자리를 찾아 옆 글 조각에 붙임 | `lb/parse.py` · `tools/vision_ocr.swift` |
+| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화. 글자 층이 없는 쪽은 macOS Vision OCR로 읽음(맥에서만) | `lb/parse.py` · `tools/vision_ocr.swift` |
 | Chunk | 한 쪽 안에서 블록을 ~700자로 묶음. 쪽을 넘지 않음 | `lb/parse.py` |
 | Index | BGE-M3 dense + BM25(Kiwi 형태소), 문서별 | `lb/index.py` |
 | Retrieve | dense 30 + BM25 30 → RRF → Qwen3-Reranker-8B로 20개 재정렬 → 상위 5 (`LB_RERANKER=bge`면 bge-reranker-v2-m3) | `lb/retrieve.py` |
 | Gate | 재정렬 최고 점수 < τ(0.01)면 생성 없이 보류 | `lb/pipeline.py` |
 | Generate | 질문 유형별 설명 틀 + [n] 인용 | `lb/generate.py` |
-| Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로 | `lb/generate.py` |
+| Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로. 그 블록 옆의 표(표 찾기) · 그림(이미지 · 도형 묶음)은 테두리 영역으로 — 답이 처음 인용한 쪽에서만 찾고 기억해 둔다(쪽당 30–100ms라 색인 때 모든 쪽을 보지 않는다) | `lb/generate.py` · `lb/parse.py` · `server/chat.py` |
 | Store | SQLite. 작업 공간별 문서, 그리고 기록(대화 · 필기 · 노트 · 할 일 · 캔버스 · 기억 · 개념) | `lb/store.py` |
 
 ### API
@@ -74,7 +74,7 @@ tests/     서버 테스트 (엔드포인트 없이)
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-.venv/bin/python -m pytest -q        # 서버 42개, 엔드포인트 없이 (OCR 시험은 macOS, 변환 시험은 LibreOffice가 있을 때만)
+.venv/bin/python -m pytest -q        # 서버 43개, 엔드포인트 없이 (OCR 시험은 macOS, 변환 시험은 LibreOffice가 있을 때만)
 cd ui && npm test                    # 화면 모듈 14개
 ```
 

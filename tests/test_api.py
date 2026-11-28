@@ -10,7 +10,7 @@ from lb import config, convert
 from server import chat as chat_api
 from server.app import app
 
-from .conftest import make_pdf
+from .conftest import make_pdf, make_table_pdf
 
 WS = "ws-lecture"
 
@@ -145,6 +145,14 @@ def test_cited_answer_carries_rects_and_a_margin_note(client, doc, llm):
     assert first["rects"] and all(len(r) == 4 and 0 <= min(r) and max(r) <= 1 for r in first["rects"])
     assert done["pdfNote"] == {"number": 1, "memo": "핵심만 적은 필기"}
     assert done["latencyS"] >= 0 and done["topScore"] > config.ABSTAIN_TAU
+
+
+def test_a_cited_table_comes_back_as_a_region_to_outline(client, llm, tmp_path):
+    table = upload(client, make_table_pdf(tmp_path / "시장.pdf"), workspace="ws-table")
+    llm.reply = lambda m: "필기" if "여백에 필기" in m[0]["content"] else "표 1은 연도별 시장 규모다 [1]."
+    _, done = chat(client, workspaceId="ws-table", messages=user("표 1 연도별 시장 규모는?"), documentIds=[table["id"]], documentOnly=True)
+    figures = done["sources"][0]["figures"]
+    assert [f["kind"] for f in figures] == ["table"] and abs(figures[0]["rect"][1] - 325 / 842) < 0.02
 
 
 def test_unsupported_question_is_held_back_without_a_generation_call(client, doc, llm):

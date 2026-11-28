@@ -5,9 +5,11 @@ RRF + reranker, the abstain gate, cited rects, and a short margin note for the f
 spot. With nothing attached it is an ordinary conversation.
 """
 import asyncio
+import functools
 import json
 import time
 
+import fitz
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
@@ -76,6 +78,18 @@ def _history(msgs):
     return turns[-3:]
 
 
+@functools.lru_cache(maxsize=256)
+def _page_figures(doc_id, page):
+    """S5: the tables and figures of one page, found the first time an answer cites that page
+    (documents indexed before S5 get them too)."""
+    try:
+        with fitz.open(DOCS / f"{doc_id}.pdf") as pdf:
+            return tuple(parse.page_figures(pdf[page - 1]))
+    except Exception as e:   # no outline is better than no answer
+        print(f"[figures] {doc_id} p.{page}: {e}", flush=True)
+        return ()
+
+
 def _sources(res, names):
     """Every passage the answer saw, in citation order: sources[n-1] is what [n] points at.
     Cited passages carry the focused rects (the blocks the claim draws on), the rest their chunk rects."""
@@ -87,7 +101,7 @@ def _sources(res, names):
             continue
         rects = cited[n]["rects"] if n in cited else chunk["rects"]
         # S5: the tables and figures next to those blocks are outlined as regions
-        figures = parse.figures_near(rects, chunk.get("figures", []))
+        figures = parse.figures_near(rects, _page_figures(r["doc_id"], chunk["page"]))
         out.append({"documentId": r["doc_id"], "name": names.get(r["doc_id"], "문서"), "page": chunk["page"],
                     "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"], "rects": rects,
                     **({"figures": figures} if figures else {})})
@@ -183,7 +197,9 @@ async def _turn(b, question, emit):
         return done(**measured, content=text, sources=[], ungrounded=True)
     if not released and held:
         await emit({"type": "delta", "content": "".join(held)})
-    payload = done(**measured, content=res["text"], sources=_sources(res, names))
+    payload = done(**measured, content=res["text"])
+    # the sources (with the S5 table and figure search on the cited pages) are put together alongside the note
+    sources = asyncio.create_task(asyncio.to_thread(_sources, res, names))
     if res["citations"]:
         # S4: a short margin note for the first cited spot; the answer is already out, so a failure is not fatal
         await emit({"type": "progress", "message": "인용한 자리에 남길 필기를 정리하고 있어요."})
@@ -193,6 +209,7 @@ async def _turn(b, question, emit):
                 payload["pdfNote"] = {"number": res["citations"][0]["n"], "memo": memo[:1500]}
         except Exception as e:
             print(f"[note] failed: {e}", flush=True)
+    payload["sources"] = await sources
     return payload
 
 

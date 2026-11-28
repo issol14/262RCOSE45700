@@ -44,7 +44,8 @@ def page_figures(page):
 
     Tables are what PyMuPDF's table finder returns; figures are raster images and clusters of
     vector drawing (charts) that take a fair part of the page and are not mostly text (a framed
-    paragraph is not a figure). The content of a figure is not interpreted."""
+    paragraph is not a figure). The content of a figure is not interpreted. The table finder takes
+    30–100 ms a page, so this runs for the pages an answer cites, not for every page at indexing."""
     w, h = page.rect.width, page.rect.height
     if not w or not h:
         return []
@@ -241,13 +242,6 @@ def chunk_pdf(path, on_page=None):
                 rects.append(rect)
                 size += len(piece)
         flush()
-        # S5: tables and figures go with the chunks that speak for them (the text stays as it is)
-        page_chunks = [c for c in chunks if c["page"] == pno + 1]
-        figures = page_figures(page) if page_chunks else []
-        for c in page_chunks:
-            near = figures_near(c["rects"], figures)
-            if near:
-                c["figures"] = near
         if on_page:
             on_page(pno + 1, doc.page_count)
     n_pages = doc.page_count
