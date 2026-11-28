@@ -45,12 +45,17 @@ def rows():
 
 
 def scanned_docs():
-    """Documents with no extractable text (scanned). The product rejects these (OCR is Out)."""
+    """Documents with no text layer at all (scanned).
+
+    Read from the PDFs, not from the index: the negative sets below exclude these,
+    and an index built with OCR must not change which documents the negatives land on.
+    """
+    import fitz
     out = set()
     for d in doc_ids():
-        meta = config.INDEX_DIR / d / "meta.json"
-        if meta.exists() and json.loads(meta.read_text())["chunks"] == 0:
-            out.add(d)
+        with fitz.open(pdf_path(d)) as doc:
+            if all(len(p.get_text("text").strip()) < 2 for p in doc):
+                out.add(d)
     return out
 
 
