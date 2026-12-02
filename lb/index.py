@@ -2,6 +2,7 @@
 import json
 import math
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 
@@ -69,10 +70,13 @@ def build(doc_id: str, pdf_path, on_page=None, log=None) -> Path:
         log(f"글자 층이 없는 {n_ocr}쪽은 쪽 그림에서 글자를 읽음(OCR)", key="ocr")
     log(f"문단 {len(chunks)}개로 나누기 · 쪽을 넘지 않게", key="chunk")
     log(f"문단 의미 벡터 만들기 0 / {len(texts)}", key="embed")
-    dense = (models.embed(texts, on_batch=lambda n, t: log(f"문단 의미 벡터 만들기 {n} / {t}", key="embed"))
-             if texts else np.zeros((0, 1024), np.float32))
-    log("낱말 색인 만들기 (형태소 분석)", key="bm25")
-    tokens = [tokenize(t) for t in texts]
+    with ThreadPoolExecutor(1) as words:
+        # the morphemes for the word index are found while the vectors are on their way
+        found = words.submit(lambda: [tokenize(t) for t in texts])
+        dense = (models.embed(texts, on_batch=lambda n, t: log(f"문단 의미 벡터 만들기 {n} / {t}", key="embed"))
+                 if texts else np.zeros((0, 1024), np.float32))
+        log("낱말 색인 만들기 (형태소 분석)", key="bm25")
+        tokens = found.result()
     (d / "chunks.json").write_text(json.dumps(chunks, ensure_ascii=False))
     np.save(d / "dense.npy", dense)
     (d / "tokens.json").write_text(json.dumps(tokens, ensure_ascii=False))
