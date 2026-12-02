@@ -215,3 +215,93 @@ def test_a_passage_that_names_a_table_by_its_caption_points_at_it(tmp_path):
     assert figures_near(far, figures, "[표 1]에서 보듯 시장이 커졌다")
     assert not figures_near(far, figures, "그림 1에서 보듯") and not figures_near(far, figures, "목표 1개, 대표 1명")
     assert figure_labels("Figure 2와 <그림3>, Table 4") == {"그림2", "그림3", "표4"}
+
+
+def _lines_page(rows, size=12, step=18, top=100):
+    """A page with each (x, text[, size]) row written as one line, one under the other."""
+    import fitz
+    page = fitz.open().new_page()
+    y = top
+    for row in rows:
+        if row is None:          # an empty line: a paragraph gap
+            y += step
+            continue
+        x, text, *rest = row
+        page.insert_text((x, y), text, fontname="korea", fontsize=rest[0] if rest else size)
+        y += step
+    return page
+
+
+def _x_of(line, word, end=False):
+    """Normalized left (or right) edge of `word` in a line."""
+    k = line["text"].index(word) + (len(word) - 1 if end else 0)
+    return line["chars"][k][2 if end else 1]
+
+
+def test_a_highlight_grows_to_the_sentence_it_starts_and_ends_in():
+    from lb import highlight
+    page = _lines_page([(60, "첫 문장은 끝난다. 둘째 문장은 비율이 16.7%인 데서 시작해"),
+                        (60, "다음 줄로 이어지고 그다음 줄까지 계속 이어져서 꽤 길게 쓰여"),
+                        (60, "있는 편인데 마침내 여기에서 끝난다. 셋째 문장은 따로 시작해"),
+                        (60, "마지막 줄에서 끝난다.")])
+    lines = highlight.page_lines(page)
+    middle = lines[1]["bbox"]                      # a block that is one line, in the middle of a sentence
+    assert highlight.measure(lines, [middle]) == (False, False)
+    out = highlight.align(lines, [middle])
+    assert highlight.measure(lines, out) == (True, True)
+    assert len(out) == 3 and out[1] == middle      # the given box stays; one box before it and one after
+    assert abs(out[0][0] - _x_of(lines[0], "둘째")) < 1e-3 and abs(out[0][2] - lines[0]["bbox"][2]) < 0.01
+    assert abs(out[2][0] - lines[2]["bbox"][0]) < 0.01 and abs(out[2][2] - _x_of(lines[2], "끝난다.", end=True)) < 1e-3
+    # already on sentence boundaries: nothing is added
+    whole = [lines[0]["bbox"], lines[1]["bbox"], lines[2]["bbox"], lines[3]["bbox"]]
+    assert highlight.align(lines, whole) == whole
+
+
+def test_a_highlight_does_not_grow_into_another_item_a_heading_the_page_before_or_the_next_column():
+    from lb import highlight
+    # a bullet line and a heading (a larger font) end a sentence that has no full stop
+    lines = highlight.page_lines(_lines_page([(60, "• 첫 항목은 마침표 없이 이 줄 끝까지 길게 쓰여 있는 편임"),
+                                              (60, "• 둘째 항목도 마침표 없이 이 줄 끝까지 길게 쓰여 있는 편임"),
+                                              None,
+                                              (60, "2. 결과 정리와 그 의미에 관한 아주 긴 제목 줄", 16),
+                                              (60, "본문은 제목 바로 아래 줄에서 시작해 이 줄 끝까지 이어진다.")]))
+    assert len(lines) == 4
+    for i in (0, 1, 3):
+        assert highlight.align(lines, [lines[i]["bbox"]]) == [lines[i]["bbox"]]
+    # the first line of a page goes on from the page before: it stays where it is (a page is never crossed)
+    lines = highlight.page_lines(_lines_page([(60, "앞쪽에서 이어진 문장의 뒷부분이 여기 첫 줄에 놓인 채로 쓰여"),
+                                              (60, "둘째 줄에서 끝난다. 새 문장은 셋째 줄에서 시작한다고 본다.")]))
+    out = highlight.align(lines, [lines[0]["bbox"]])
+    assert out[0] == lines[0]["bbox"] and highlight.measure(lines, out) == (True, True)
+    # two columns side by side: a sentence of the right column never takes in the left one
+    import fitz
+    page = fitz.open().new_page()
+    for i, (left, right) in enumerate([("왼쪽 단의 글은 마침표 없이 끝까지 차 있고", "오른쪽 단의 문장은 이 줄 끝에서 시작해"),
+                                       ("아래로도 계속 이어지는 채로 쓰여 있다", "아래 줄에서 끝난다. 다음 문장은 따로")]):
+        page.insert_text((40, 100 + 18 * i), left, fontname="korea", fontsize=11)
+        page.insert_text((320, 100 + 18 * i), right, fontname="korea", fontsize=11)
+    lines = highlight.page_lines(page)
+    second_right = next(ln for ln in lines if ln["text"].startswith("아래 줄"))
+    out = highlight.align(lines, [second_right["bbox"]])
+    assert len(out) >= 2 and all(box[0] >= 300 / page.rect.width for box in out)
+    assert highlight.measure(lines, out)[0] is True
+
+
+def test_sources_widen_the_highlight_but_s5_outlines_follow_the_cited_blocks(monkeypatch):
+    from lb import highlight
+    from server import chat
+    page_lines = [{"bbox": [0.1, 0.1, 0.9, 0.12]}]
+    seen = {}
+    monkeypatch.setattr(chat, "_page_lines", lambda doc_id, page: page_lines)
+    monkeypatch.setattr(chat, "_page_figures", lambda doc_id, page: ())
+    monkeypatch.setattr(highlight, "align", lambda lines, rects: [[0.1, 0.05, 0.9, 0.07]] + rects)
+    monkeypatch.setattr(chat.parse, "figures_near", lambda rects, figures, said: seen.setdefault("rects", rects) and [])
+    chunk = {"id": 0, "page": 1, "text": "글", "rects": [[0.1, 0.1, 0.9, 0.12]], "blocks": ["글"]}
+    monkeypatch.setattr(chat.index, "load", lambda doc_id: type("I", (), {"chunks": [chunk]})())
+    res = {"retrieved": [{"doc_id": "d", "chunk_id": 0, "rerank": 0.9}],
+           "citations": [{"n": 1, "rects": [[0.1, 0.1, 0.9, 0.12]]}]}
+    out = chat._sources(res, {"d": "문서"})
+    assert out[0]["rects"] == [[0.1, 0.05, 0.9, 0.07], [0.1, 0.1, 0.9, 0.12]]
+    assert seen["rects"] == [[0.1, 0.1, 0.9, 0.12]]          # S5 looks at the cited blocks, not the widened boxes
+    chunk["ocr"] = True                                       # no text layer to follow: the boxes stay
+    assert chat._sources(res, {"d": "문서"})[0]["rects"] == [[0.1, 0.1, 0.9, 0.12]]
