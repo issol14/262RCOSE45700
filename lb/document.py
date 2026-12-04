@@ -69,3 +69,11 @@ async def _verified(question, text, citations, model):
         [{"role": "system", "content": _VERIFY}, {"role": "user", "content": prompt}],
         model=model, temperature=0, max_tokens=100)
     return finish != "length" and value.strip().upper() == "YES"
+
+
+def _result(question, standalone, passages, text, citations, started, failed_gate):
+    elapsed = time.perf_counter() - started
+    return {"question": question, "standalone": standalone, "text": text or generate.ABSTAIN,
+            "abstained": text is None, "gate": text is None and failed_gate,
+            "citations": citations, "retrieved": _retrieved(passages), "top_score": _score(passages),
+            "ttft_s": elapsed if text else None, "retrieval_s": None, "total_s": elapsed}
