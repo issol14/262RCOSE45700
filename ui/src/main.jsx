@@ -14,7 +14,7 @@ import './learning.css';
 import { PdfSplitHandle, PdfViewer } from './pdf-viewer.jsx';
 import { citationColor, citationPassage, citedSources, evidenceRange, evidenceTextMap } from './pdf-evidence.js';
 import 'katex/dist/katex.min.css';
-import { PanelLeft, Home, CalendarDays, Search, Brain, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
+import { PanelLeft, Home, CalendarDays, Search, Zap, Brain, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
 import { uid, dayKey, loadState, api, downloadJson, themeStorageKey, workspaceStorageKey } from './store';
 import { adopt, changes, confusedNotes, snapshot } from './records.js';
 import './styles.css';
@@ -509,9 +509,9 @@ function NotesPage() {
 }
 
 function JournalPage() {
-  const { state, workspace, update, addNote, setNoteId, setView, openChat, setModal } = useWorkspace();
+  const { state, workspace, update, addNote, setNoteId, setView, openChat } = useWorkspace();
   const [dayCount, setDayCount] = useState(7);
-  return <div className="page journal-page"><div className="page-title"><h1>일지</h1><button className="subtle-button" onClick={() => setModal('quick')}><Plus size={16}/>오늘 기록하기</button></div><p className="page-subtitle">하루의 기록과 그날 떠오른 생각을 모아 보세요.</p>{Array.from({ length: dayCount }, (_, index) => {
+  return <div className="page journal-page"><div className="page-title"><h1>일지</h1></div><p className="page-subtitle">하루의 기록과 그날 떠오른 생각을 모아 보세요.</p>{Array.from({ length: dayCount }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() - index); const key = dayKey(date);
     const notes = state.notes.filter(note => note.date === key && note.workspaceId === workspace.id);
     const chats = state.chats.filter(chat => chat.date === key && chat.workspaceId === workspace.id);
@@ -818,7 +818,7 @@ function MemoryPage() {
 }
 
 function AppModal({ modal, onClose }) {
-  const { state, update, workspace, config, createChat, addNote, setView, setNoteId, openChat, documents, setReader, notify } = useWorkspace();
+  const { state, update, workspace, config, createChat, setView, setNoteId, openChat, documents, setReader, notify } = useWorkspace();
   const [value, setValue] = useState(modal === 'workspace-settings' ? workspace.name : '');
   const [instructions, setInstructions] = useState(workspace.instructions || '');
   const [health, setHealth] = useState(null);
@@ -832,7 +832,6 @@ function AppModal({ modal, onClose }) {
     ].filter(item => !query || `${item.title} ${item.text}`.toLowerCase().includes(query));
     return <Modal title="생각 찾기" onClose={onClose}><div className="search-input"><Search size={19}/><input autoFocus aria-label="작업 공간 검색" placeholder="노트, 대화, 문서를 검색하세요…" value={value} onChange={event => setValue(event.target.value)}/><kbd>⌘K</kbd></div><div className="search-results">{results.slice(0, 30).map(result => <button key={result.id} onClick={() => { result.action(); onClose(); }}><span className="pill">{viewLabels[result.type]}</span><span>{result.title}</span><ChevronRight size={16}/></button>)}{!results.length && <p>검색 결과가 없어요.</p>}</div></Modal>;
   }
-  if (modal === 'quick') return <Modal title="빠른 기록" onClose={onClose}><p className="muted">떠오른 생각을 오늘의 일지에 기록해 보세요.</p><textarea className="quick-input" autoFocus aria-label="빠른 노트" placeholder="어떤 생각이 떠오르나요?" value={value} onChange={event => setValue(event.target.value)} rows={6}/><div className="modal-footer"><kbd>⌘P</kbd><button className="primary-button" disabled={!value.trim()} onClick={() => { addNote(value.split('\n')[0].slice(0, 60), value); notify('오늘의 일지에 추가했어요.'); onClose(); }}>오늘 기록하기</button></div></Modal>;
   if (modal === 'workspace' || modal === 'workspace-settings') return <Modal title={modal === 'workspace' ? '새 작업 공간' : '작업 공간 설정'} onClose={onClose}><form onSubmit={event => { event.preventDefault(); if (!value.trim()) return; if (modal === 'workspace') { const item = { id: uid(), name: value.trim(), instructions }; update(previous => ({ ...previous, workspaces: [...previous.workspaces, item], workspaceId: item.id, branchId: null })); setView('Workspaces'); } else update(previous => ({ ...previous, workspaces: previous.workspaces.map(item => item.id === workspace.id ? { ...item, name: value.trim(), instructions } : item) })); onClose(); }}><label className="form-label">이름<input autoFocus required value={value} onChange={event => setValue(event.target.value)} placeholder="주제나 프로젝트 이름을 입력하세요…"/></label><label className="form-label">대화에 참고할 배경<textarea value={instructions} onChange={event => setInstructions(event.target.value)} rows={4} placeholder="AI가 이 작업 공간에 대해 알아야 할 내용을 적어 주세요."/></label><div className="modal-footer"><button className="primary-button" disabled={!value.trim()}>{modal === 'workspace' ? '작업 공간 만들기' : '변경 사항 저장'}</button></div></form></Modal>;
   return <Modal title="내 작업 공간 설정" onClose={onClose} wide>
     <div className="settings-section">
