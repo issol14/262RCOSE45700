@@ -59,7 +59,6 @@ tests/     서버 테스트 (엔드포인트 없이)
 | `GET /api/documents/{id}/file` · `/text` · `DELETE` · `POST …/index` | 원본 · 텍스트 · 삭제 · 다시 색인 |
 | `POST /api/documents/{id}/annotated-file` | 필기를 넣은 PDF |
 | `POST /api/chat` | 한 번의 질문(ndjson 스트림: progress · delta · done) |
-| `POST /api/concepts/suggest` | 답 뒤의 개념 · 이해도 제안 |
 | `GET /api/records` · `POST /api/records` | 기록 불러오기 · 바뀐 것만 저장 |
 
 기록은 서버에 있다. 화면은 처음에 한 번 불러오고, 바뀐 항목만 보낸다. 그래서 다른 브라우저에서 열어도 같은 대화와 필기가 보인다.

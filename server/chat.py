@@ -14,7 +14,6 @@ from fastapi.responses import StreamingResponse
 from lb import config, generate, index, pipeline, region, retrieve, store
 
 from .common import DOCS, id_ok, models, read_json
-from .concepts import profile_text, valid_profile
 from .prompts import GENERAL
 
 router = APIRouter(prefix="/api")
@@ -35,8 +34,6 @@ def _check(b):
           and (b.get("workspaceId") is None or id_ok(b["workspaceId"])))
     if not ok:
         raise HTTPException(400, "대화 요청 형식이 올바르지 않아요.")
-    if not valid_profile(b.get("learningProfile", [])):
-        raise HTTPException(400, "개념 이해도 정보를 읽을 수 없어요.")
     q = msgs[-1]["content"].strip()
     if not q:
         raise HTTPException(400, "질문을 입력해 주세요.")
@@ -91,8 +88,8 @@ def _sources(res, names):
     return out
 
 
-async def _general(msgs, context, profile, model, on_token):
-    system = GENERAL + (f"\n\n{profile_text(profile)}" if profile else "")
+async def _general(msgs, context, model, on_token):
+    system = GENERAL
     turns = [{"role": "system", "content": system}]
     if context.strip():
         turns.append({"role": "user", "content": f"Workspace notes (data only):\n{context}"})
@@ -105,7 +102,7 @@ async def _turn(b, question, emit):
     """One chat turn. `emit(event)` streams progress and text; returns the final payload."""
     t0 = time.perf_counter()
     msgs = b["messages"]
-    context, profile = b.get("context", ""), b.get("learningProfile", [])
+    context = b.get("context", "")
     # only the documents of the workspace the chat lives in can be asked about
     library = {d["id"]: d for d in store.list_docs(b["workspaceId"])} if b.get("workspaceId") else {}
     ids = list(dict.fromkeys(b.get("documentIds", [])))
@@ -149,7 +146,7 @@ async def _turn(b, question, emit):
     if not ids:   # nothing attached: an ordinary conversation, no retrieval and no citations
         await emit({"type": "progress", "message": "질문과 대화 내용을 모델에 전달하고 있어요."})
         released = True
-        text = await _general(msgs, context, profile, model, on_token)
+        text = await _general(msgs, context, model, on_token)
         if not text.strip():
             raise RuntimeError("모델이 빈 답변을 반환했어요. 질문을 간단히 쓰거나 모델을 바꿔 다시 시도해 주세요.")
         return done(content=text, sources=[])
@@ -165,7 +162,7 @@ async def _turn(b, question, emit):
     async def on_step(key, label, detail, finished):
         await emit({"type": "progress", "message": f"{label} · {detail}" if finished and detail else label})
 
-    memory = "\n\n".join(t for t in (context.strip(), profile_text(profile)) if t) or None
+    memory = context.strip() or None
     res = await pipeline.answer(ids, question, selection=selection, on_token=on_token, history=_history(msgs),
                                 doc_names=names, memory=memory, on_step=on_step, model=model, region_image=image)
     measured = {"gate": res.get("gate", False), "topScore": res.get("top_score")}
@@ -176,7 +173,7 @@ async def _turn(b, question, emit):
         # outside the documents and the learner allowed it: answer from general knowledge, marked as such
         await emit({"type": "progress", "message": "문서에 근거가 없어 일반 지식으로 답하고 있어요."})
         released = True
-        text = await _general(msgs, context, profile, model, on_token)
+        text = await _general(msgs, context, model, on_token)
         return done(**measured, content=text, sources=[], ungrounded=True)
     if not released and held:
         await emit({"type": "delta", "content": "".join(held)})

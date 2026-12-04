@@ -134,13 +134,12 @@ def test_what_the_learner_still_finds_confusing_reaches_the_prompt(client, doc, 
     assert "아직 헷갈려하는 곳" in json.dumps(llm.calls[0]["messages"], ensure_ascii=False)
 
 
-def test_chat_without_documents_is_plain_conversation_with_the_learner_profile(client, llm):
+def test_chat_without_documents_uses_workspace_context(client, llm):
     llm.reply = "안녕하세요."
-    profile = [{"id": "c1", "name": "리랭킹", "category": "검색", "level": 4, "locked": False}]
-    _, done = chat(client, messages=user("안녕"), learningProfile=profile, context="시험 대비")
+    _, done = chat(client, messages=user("안녕"), context="시험 대비")
     assert done["content"] == "안녕하세요." and done["sources"] == []
     system = llm.calls[0]["messages"][0]["content"]
-    assert "리랭킹" in system and "No source documents" in system
+    assert "No source documents" in system
     assert "시험 대비" in llm.calls[0]["messages"][1]["content"]
 
 
@@ -164,7 +163,6 @@ def test_search_only_returns_passages_and_calls_no_generator(client, doc, llm):
 
 def test_malformed_chat_is_refused(client):
     assert client.post("/api/chat", json={"messages": []}).status_code == 400
-    assert client.post("/api/chat", json={"messages": user("q"), "learningProfile": [{"id": 1}]}).status_code == 400
     assert client.post("/api/chat", json={"messages": user("q"), "workspaceId": 3}).status_code == 400
     _, last = chat(client, messages=user("q"), documentIds=["missing"])
     assert last["type"] == "error"
@@ -185,21 +183,6 @@ def test_annotated_pdf_places_notes_by_rects_then_excerpt_then_corner(client, do
     stroke = lambda page: next(a for a in pdf[page].annots() if a.type[1] == "Highlight").colors["stroke"]
     assert stroke(1)[2] > 0.8 and stroke(0)[2] < 0.6
     assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": []}).status_code == 400
-
-
-def test_concept_suggestions_keep_only_what_the_screens_may_apply(client, llm):
-    profile = [{"id": "a", "name": "리랭킹", "category": "검색", "level": 3, "locked": False},
-               {"id": "b", "name": "TTFT", "category": "성능", "level": 3, "locked": True}]
-    llm.reply = "```json\n" + json.dumps({
-        "additions": [{"name": "크로스 인코더", "category": "검색", "notes": "질문과 문단을 함께 읽는다"}, {"name": ""}],
-        "updates": [{"id": "a", "level": 4}, {"id": "b", "level": 4}, {"id": "a", "level": 1}, {"id": "zz", "level": 2}],
-    }, ensure_ascii=False) + "\n```"
-    r = client.post("/api/concepts/suggest", json={"learningProfile": profile, "question": "리랭킹은 이렇게 동작해요", "answer": "맞아요"})
-    assert r.json() == {"additions": [{"name": "크로스 인코더", "category": "검색", "notes": "질문과 문단을 함께 읽는다"}],
-                        "updates": [{"id": "a", "level": 4}]}
-    llm.reply = "JSON이 아님"
-    assert client.post("/api/concepts/suggest", json={"learningProfile": [], "question": "q", "answer": "a"}).json() == {"additions": [], "updates": []}
-    assert client.post("/api/concepts/suggest", json={"question": ""}).status_code == 400
 
 
 def test_delete_removes_the_document_and_its_index(client, tmp_path):

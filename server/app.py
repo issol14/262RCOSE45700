@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 
 from lb import config
 
-from . import chat, concepts, documents, records
+from . import chat, documents, records
 from .common import models
 
 
@@ -88,7 +88,7 @@ def api_health(model: str | None = None):
             "message": "생성 서버에 연결됐어요. 답변을 생성할 수 있어요." if ok else f"이 서버에서 {model} 모델을 찾을 수 없어요."}
 
 
-for module in (documents, chat, concepts, records):
+for module in (documents, chat, records):
     app.include_router(module.router)
 
 
