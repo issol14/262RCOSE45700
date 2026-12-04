@@ -5,8 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { AssistantMarkdown } from './markdown.js';
 import { CanvasWorkspace } from './canvas-page.jsx';
 import { openStudyReport } from './study-report.js';
-import { ConceptsPage } from './concepts-page.jsx';
-import { applyConceptSuggestions, learningProfile, understandingLevels, workspaceConcepts } from './concepts.js';
+import { applyConceptSuggestions, learningProfile, workspaceConcepts } from './concepts.js';
 import { ModelPicker } from './model-picker.jsx';
 import { ContextMenu } from './context-menu.jsx';
 import { removeWorkspace } from './workspace-actions.js';
@@ -14,16 +13,16 @@ import './learning.css';
 import { PdfSplitHandle, PdfViewer } from './pdf-viewer.jsx';
 import { citationColor, citationPassage, citedSources, evidenceRange, evidenceTextMap } from './pdf-evidence.js';
 import 'katex/dist/katex.min.css';
-import { PanelLeft, Home, CalendarDays, Search, Zap, Brain, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
+import { PanelLeft, Home, CalendarDays, Search, Zap, Folder, FileText, Library, Plus, ChevronDown, ChevronRight, ArrowUp, CornerUpLeft, X, Settings, Sun, Moon, Download, Upload, Trash2, Check, GitBranch, MessageSquare, NotebookPen, Network, LoaderCircle, Pin, Hash, Monitor, Clock, ArrowLeft, Square, ExternalLink, CircleSlash } from 'lucide-react';
 import { uid, dayKey, loadState, api, downloadJson, themeStorageKey, workspaceStorageKey } from './store';
 import { adopt, changes, confusedNotes, snapshot } from './records.js';
 import './styles.css';
 
 const WorkspaceContext = createContext(null);
 const useWorkspace = () => useContext(WorkspaceContext);
-const viewLabels = { Workspaces: '작업 공간', Journal: '일지', Notes: '노트', Documents: '문서', Canvas: '캔버스', Concepts: '개념 정리', Memory: '기억', Chat: '대화', Note: '노트', Document: '문서', All: '전체' };
+const viewLabels = { Workspaces: '작업 공간', Journal: '일지', Notes: '노트', Documents: '문서', Canvas: '캔버스', Chat: '대화', Note: '노트', Document: '문서', All: '전체' };
 const visionModel = 'furiosa-ai/Qwen3-VL-32B-Instruct';
-const icons = { Workspaces: Folder, Journal: CalendarDays, Notes: NotebookPen, Documents: FileText, Canvas: Network, Concepts: Brain, Memory: Brain };
+const icons = { Workspaces: Folder, Journal: CalendarDays, Notes: NotebookPen, Documents: FileText, Canvas: Network };
 
 function IconButton({ icon: Icon, label, className = '', ...props }) {
   return <button className={`icon-button ${className}`} title={label} aria-label={label} {...props}><Icon size={19} strokeWidth={1.7}/></button>;
@@ -57,9 +56,6 @@ function App() {
   const [modal, setModal] = useState(null);
   const [itemMenu, setItemMenu] = useState(null);
   const [toast, setToast] = useState(null);
-  const [conceptId, setConceptId] = useState(null);
-  const [conceptDraft, setConceptDraft] = useState(null);
-  const previousConcepts = useRef(state.concepts || []);
   const [documents, setDocuments] = useState([]);
   const documentRequest = useRef(0);
   const [config, setConfig] = useState({ model: '', models: [] });
@@ -73,7 +69,7 @@ function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem(themeStorageKey) || 'light');
   const workspace = state.workspaces.find(item => item.id === state.workspaceId) || state.workspaces[0];
   const update = updater => setState(previous => typeof updater === 'function' ? updater(previous) : { ...previous, ...updater });
-  const notify = (message, action) => setToast({ message, action });
+  const notify = message => setToast(message);
 
   function showContextMenu(event, items) {
     if (event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -100,7 +96,7 @@ function App() {
         if (!window.confirm(`“${item.name}” 작업 공간과 대화, 필기, 노트, 캔버스, 기억, 개념, 문서를 삭제할까요?`)) return;
         update(previous => removeWorkspace(previous, item.id));
         if (item.id === workspace.id) {
-          setReader(null); setView('Workspaces'); setConceptDraft(null); setConceptId(null); setNoteId(null);
+          setReader(null); setView('Workspaces'); setNoteId(null);
         }
         notify('작업 공간을 삭제했어요.');
       } },
@@ -114,16 +110,6 @@ function App() {
     ]);
   }
 
-  function openConcept(id, workspaceId = workspace.id) {
-    if (workspaceId !== workspace.id) update({ workspaceId, branchId: null });
-    setConceptId(id); setConceptDraft(null); setReader(null); setView('Concepts');
-  }
-
-  function draftConcept(name) {
-    openConcept(null);
-    setConceptDraft({ workspaceId: workspace.id, name: name.trim().slice(0, 80) });
-  }
-
   function reviewConcepts(workspaceId, snapshot, question, answer) {
     void api('/concepts/suggest', { method: 'POST', body: JSON.stringify({
       learningProfile: learningProfile(snapshot), question: question.slice(0, 4000), answer: answer.slice(0, 6000),
@@ -134,17 +120,6 @@ function App() {
     }).catch(() => {});
   }
 
-  useEffect(() => {
-    const concepts = state.concepts || [];
-    const previous = new Map(previousConcepts.current.map(concept => [concept.id, concept.level]));
-    previousConcepts.current = concepts;
-    const changes = concepts.filter(concept => concept.updatedBy === 'ai' && previous.has(concept.id) && previous.get(concept.id) !== concept.level);
-    if (changes.length) {
-      const concept = changes[0];
-      const message = changes.length === 1 ? `AI가 ${concept.name} 이해도를 ${concept.level}단계(${understandingLevels[concept.level - 1]})로 조정했어요.` : `AI가 개념 ${changes.length}개의 이해도를 조정했어요.`;
-      notify(message, { label: '이해도 수정', open: () => openConcept(concept.id, concept.workspaceId) });
-    }
-  }, [state.concepts]);
   const currentWorkspace = useRef(workspace.id);
   currentWorkspace.current = workspace.id;
   // Documents belong to a workspace: the list, and what a chat may attach, follow the open one.
@@ -250,14 +225,14 @@ function App() {
     setNoteId(note.id); return note;
   }
   function capture(content) { addNote(content.slice(0, 50), content); notify('노트와 오늘의 일지에 저장했어요.'); }
-  const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, conceptId, conceptDraft, setConceptId, setConceptDraft, draftConcept, reviewConcepts, showContextMenu, chatMenu, workspaceMenu };
+  const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, reviewConcepts, showContextMenu, chatMenu, workspaceMenu };
   const workspaceChats = state.chats.filter(chat => chat.workspaceId === workspace.id);
   const activeChat = state.chats.find(chat => chat.id === state.activeChatId && chat.workspaceId === workspace.id);
   const branchChat = state.chats.find(chat => chat.id === state.branchId && chat.workspaceId === workspace.id);
 
   return <WorkspaceContext.Provider value={context}><div className={`app-shell ${sidebar ? '' : 'sidebar-hidden'}`}>
-    <header className="app-topbar"><div className="global-tools"><IconButton icon={PanelLeft} label="사이드바 전환" onClick={() => setSidebar(!sidebar)}/><IconButton icon={Home} label="홈" onClick={() => { setReader(null); setView('Workspaces'); }}/><IconButton icon={CalendarDays} label="일지" onClick={() => setView('Journal')}/><IconButton icon={Search} label="검색 (Ctrl+K 또는 ⌘K)" onClick={() => setModal('search')}/><IconButton icon={Brain} label="기억" onClick={() => setView('Memory')}/></div><button className="breadcrumb workspace-crumb" onContextMenu={event => workspaceMenu(event, workspace)} onClick={() => setView('Workspaces')}><Folder size={18}/>{workspace.name}</button><ChevronRight size={15} className="muted"/><span className="breadcrumb current-crumb">{view === 'Chat' ? activeChat?.title || '새 대화' : viewLabels[view]}</span><span className="local-label"><span/>로컬 작업 공간</span></header>
-    {sidebar && <aside className="sidebar"><div className="sidebar-main"><nav>{['Workspaces', 'Journal', 'Notes', 'Documents', 'Canvas', 'Concepts'].map(label => { const Icon = icons[label]; return <button key={viewLabels[label]} className={`nav-item ${view === label ? 'active' : ''}`} onClick={() => { setView(label); setReader(null); }}><Icon size={19} strokeWidth={1.7}/>{viewLabels[label]}</button>; })}</nav><div className="sidebar-section"><span>고정한 대화</span></div>{workspaceChats.filter(chat => chat.pinned).length ? workspaceChats.filter(chat => chat.pinned).map(chat => <button key={chat.id} className="recent-item" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}><Pin size={13}/>{chat.title}</button>) : <p className="sidebar-hint">아직 고정한 대화가 없어요</p>}<div className="sidebar-section"><span>최근 대화</span><IconButton icon={Plus} label="새 대화" onClick={() => createChat()}/></div>{workspaceChats.toReversed().slice(0, 8).map(chat => <button key={chat.id} className={`recent-item ${chat.id === state.activeChatId && view === 'Chat' ? 'selected' : ''}`} onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId && <GitBranch size={13}/>}<span>{chat.title}</span></button>)}<div className="sidebar-section"><span>작업 공간</span><IconButton icon={Plus} label="새 작업 공간" onClick={() => setModal('workspace')}/></div>{state.workspaces.map(item => <button key={item.id} className={`nav-item ${item.id === workspace.id ? 'active' : ''}`} onContextMenu={event => workspaceMenu(event, item)} onClick={() => openWorkspace(item)}><Folder size={19}/><span>{item.name}</span><ChevronRight size={16}/></button>)}</div><div className="sidebar-footer"><button className="profile" onClick={() => setModal('settings')}><span className="avatar">L</span><strong>LearnBoost</strong></button><IconButton icon={theme === 'dark' ? Sun : Moon} label="테마 변경" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}/><IconButton icon={Settings} label="설정" onClick={() => setModal('settings')}/></div><div className="sidebar-caption">생각을 잇는 공간</div></aside>}
+    <header className="app-topbar"><div className="global-tools"><IconButton icon={PanelLeft} label="사이드바 전환" onClick={() => setSidebar(!sidebar)}/><IconButton icon={Home} label="홈" onClick={() => { setReader(null); setView('Workspaces'); }}/><IconButton icon={CalendarDays} label="일지" onClick={() => setView('Journal')}/><IconButton icon={Search} label="검색 (Ctrl+K 또는 ⌘K)" onClick={() => setModal('search')}/></div><button className="breadcrumb workspace-crumb" onContextMenu={event => workspaceMenu(event, workspace)} onClick={() => setView('Workspaces')}><Folder size={18}/>{workspace.name}</button><ChevronRight size={15} className="muted"/><span className="breadcrumb current-crumb">{view === 'Chat' ? activeChat?.title || '새 대화' : viewLabels[view]}</span><span className="local-label"><span/>로컬 작업 공간</span></header>
+    {sidebar && <aside className="sidebar"><div className="sidebar-main"><nav>{['Workspaces', 'Journal', 'Notes', 'Documents', 'Canvas'].map(label => { const Icon = icons[label]; return <button key={viewLabels[label]} className={`nav-item ${view === label ? 'active' : ''}`} onClick={() => { setView(label); setReader(null); }}><Icon size={19} strokeWidth={1.7}/>{viewLabels[label]}</button>; })}</nav><div className="sidebar-section"><span>고정한 대화</span></div>{workspaceChats.filter(chat => chat.pinned).length ? workspaceChats.filter(chat => chat.pinned).map(chat => <button key={chat.id} className="recent-item" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}><Pin size={13}/>{chat.title}</button>) : <p className="sidebar-hint">아직 고정한 대화가 없어요</p>}<div className="sidebar-section"><span>최근 대화</span><IconButton icon={Plus} label="새 대화" onClick={() => createChat()}/></div>{workspaceChats.toReversed().slice(0, 8).map(chat => <button key={chat.id} className={`recent-item ${chat.id === state.activeChatId && view === 'Chat' ? 'selected' : ''}`} onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId && <GitBranch size={13}/>}<span>{chat.title}</span></button>)}<div className="sidebar-section"><span>작업 공간</span><IconButton icon={Plus} label="새 작업 공간" onClick={() => setModal('workspace')}/></div>{state.workspaces.map(item => <button key={item.id} className={`nav-item ${item.id === workspace.id ? 'active' : ''}`} onContextMenu={event => workspaceMenu(event, item)} onClick={() => openWorkspace(item)}><Folder size={19}/><span>{item.name}</span><ChevronRight size={16}/></button>)}</div><div className="sidebar-footer"><button className="profile" onClick={() => setModal('settings')}><span className="avatar">L</span><strong>LearnBoost</strong></button><IconButton icon={theme === 'dark' ? Sun : Moon} label="테마 변경" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}/><IconButton icon={Settings} label="설정" onClick={() => setModal('settings')}/></div><div className="sidebar-caption">생각을 잇는 공간</div></aside>}
     <main className={`workspace-content ${view === 'Chat' ? 'chat-layout' : ''} ${reader ? 'has-reader' : ''} ${reader?.showChat ? 'reader-question-open' : ''}`} style={reader ? { '--reader-width': `${pdfWidth}%` } : undefined}>
       {view === 'Chat' ? <div className={`chat-dock ${reader ? 'reader-open' : ''}`}>
         {activeChat ? <ChatPane key={activeChat.id} chat={activeChat} jumpTo={reader?.messageId} covered={Boolean(reader && branchChat)}/> : <div className="empty-page"><h1>궁금한 것부터 시작해 보세요.</h1><button className="primary-button" onClick={() => createChat()}>대화 시작하기</button></div>}
@@ -267,9 +242,9 @@ function App() {
       {reader && view === 'Chat' && <PdfSplitHandle value={pdfWidth} onChange={setPdfWidth}/>}
       {reader?.showChat && <button className="subtle-button reader-return-button" onClick={() => setReader({ ...reader, showChat: false })}><FileText size={14}/>문서 보기</button>}
     </main>
-    <aside className="right-rail">{[['Journal', CalendarDays], ['Notes', NotebookPen], ['Memory', Brain], ['Canvas', Network], ['Chat', MessageSquare]].map(([label, Icon]) => <IconButton key={viewLabels[label]} icon={Icon} label={viewLabels[label]} className={view === label ? 'active' : ''} onClick={() => setView(label)}/>)}</aside>
+    <aside className="right-rail">{[['Journal', CalendarDays], ['Notes', NotebookPen], ['Canvas', Network], ['Chat', MessageSquare]].map(([label, Icon]) => <IconButton key={viewLabels[label]} icon={Icon} label={viewLabels[label]} className={view === label ? 'active' : ''} onClick={() => setView(label)}/>)}</aside>
     {modal && <AppModal modal={modal} onClose={() => setModal(null)}/>}
-    {toast && <div className="toast"><span role="status">{toast.message}</span>{toast.action && <button type="button" className="toast-action" onClick={() => { toast.action.open(); setToast(null); }}>{toast.action.label}</button>}<IconButton icon={X} label="알림 닫기" onClick={() => setToast(null)}/></div>}
+    {toast && <div className="toast"><span role="status">{toast}</span><IconButton icon={X} label="알림 닫기" onClick={() => setToast(null)}/></div>}
     {itemMenu && <ContextMenu menu={itemMenu} close={() => setItemMenu(null)}/>}
   </div></WorkspaceContext.Provider>;
 }
@@ -325,7 +300,7 @@ function AnswerSources({ message, onOpen }) {
 }
 
 function ChatPane({ chat, side = false, jumpTo, covered = false }) {
-  const { state, update, config, documents, workspace, setView, setReader, setModal, branch, capture, notify, openChat, draftConcept, reviewConcepts } = useWorkspace();
+  const { state, update, config, documents, workspace, setView, setReader, setModal, branch, capture, notify, openChat, reviewConcepts } = useWorkspace();
   const [input, setInput] = useState(chat.draft || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -420,10 +395,6 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       setError(failure.name === 'AbortError' ? '답변 생성을 중지했어요. 질문을 다시 보낼 수 있어요.' : failure.message);
     } finally { setBusy(false); setStreamText(''); setProgress([]); abort.current = null; }
   }
-  function saveMemory(content) {
-    update(previous => ({ ...previous, memories: [...previous.memories, { id: uid(), workspaceId: workspace.id, content, date: dayKey(), chatId: chat.id }] }));
-    notify('작업 공간의 기억에 저장했어요.');
-  }
   return <section className={`chat-pane ${side ? 'side-pane' : ''}`} inert={covered || undefined} aria-label={side ? '이어진 대화' : '기본 대화'}>
     <div className="pane-heading"><MessageSquare size={18}/><span>{chat.title}</span><div className="pane-actions"><IconButton icon={Pin} label={chat.pinned ? '대화 고정 해제' : '대화 고정'} className={chat.pinned ? 'active' : ''} onClick={() => modifyChat({ pinned: !chat.pinned })}/><IconButton icon={GitBranch} label="이어진 대화 보기" onClick={() => setShowBranches(!showBranches)}/>{side && <IconButton icon={X} label="이어진 대화 닫기" onClick={() => update({ branchId: null })}/>}</div></div>
     {showBranches && <div className="branch-list"><strong>이어진 대화</strong>{chat.parentId && <button onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>원래 대화</button>}{related.map(item => <button key={item.id} onClick={() => update({ branchId: item.id })}><GitBranch size={14}/>{item.title}</button>)}{!related.length && <p>답변을 선택하면 새 대화로 이어갈 수 있어요.</p>}</div>}
@@ -434,11 +405,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
       {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
-        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button><button onClick={() => saveMemory(message.content)}><Brain size={14}/>기억하기</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
+        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
       {busy && <article className="message assistant"><AnswerProgress steps={searchOnly ? ['문서에서 찾고 있어요'] : progress} busy/>{streamText && <div className="markdown"><AssistantMarkdown>{streamText}</AssistantMarkdown></div>}</article>}
     </div>
-    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><button onClick={() => actOnSelection(item => draftConcept(item.text))}><Brain size={15}/>개념 추가</button><IconButton icon={Brain} label="기억하기" onClick={() => actOnSelection(item => saveMemory(item.text))}/><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
+    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
     {error && <div className="inline-error" role="alert">{error}<button onClick={() => setModal('settings')}>연결 설정</button></div>}
     {chat.documentQuote && <div className="composer-quote-row">
       <DocumentQuoteButton quote={chat.documentQuote} onOpen={setReader}/>
@@ -451,13 +422,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
 }
 
 function WorkspacePage() {
-  const { state, workspace, view, setView, createChat, openChat, addNote, setNoteId, setModal, update, conceptId, conceptDraft, setConceptId, setConceptDraft, notify, chatMenu } = useWorkspace();
+  const { state, workspace, view, setView, createChat, openChat, addNote, setNoteId, setModal, chatMenu } = useWorkspace();
   if (view === 'Notes') return <NotesPage/>;
   if (view === 'Journal') return <JournalPage/>;
   if (view === 'Documents') return <DocumentsPage/>;
   if (view === 'Canvas') return <CanvasPage/>;
-  if (view === 'Concepts') return <ConceptsPage key={workspace.id} state={state} workspace={workspace} update={update} selectedId={conceptId} onSelect={setConceptId} draft={conceptDraft?.workspaceId === workspace.id ? conceptDraft.name : null} onDraft={setConceptDraft} notify={notify}/>;
-  if (view === 'Memory') return <MemoryPage/>;
   return <div className="page workspace-home"><div className="page-eyebrow"><Folder size={17}/>내 작업 공간</div><div className="page-title"><h1>{workspace.name}</h1><IconButton icon={Settings} label="작업 공간 설정" onClick={() => setModal('workspace-settings')}/></div><p className="page-subtitle">질문을 모으고, 생각을 연결하고, 나만의 지식을 쌓는 공간이에요.</p><div className="quick-actions"><button onClick={() => createChat()}><MessageSquare size={22}/><strong>대화 시작하기</strong><span>새로운 질문으로 시작해요</span></button><button onClick={() => { addNote(); setView('Notes'); }}><NotebookPen size={22}/><strong>노트 쓰기</strong><span>떠오른 생각을 기록해요</span></button><button onClick={() => setView('Documents')}><FileText size={22}/><strong>문서 읽기</strong><span>자료를 모아 함께 살펴봐요</span></button></div><h3 className="section-title">최근 대화</h3>{state.chats.filter(chat => chat.workspaceId === workspace.id).toReversed().map(chat => <button key={chat.id} className="list-row" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId ? <GitBranch size={19}/> : <MessageSquare size={19}/>}<span>{chat.title}</span><small>{chat.date}</small><ChevronRight size={16}/></button>)}<h3 className="section-title">내 노트</h3><div className="note-grid">{state.notes.filter(note => note.workspaceId === workspace.id).map(note => <button key={note.id} className="note-card" onClick={() => { setNoteId(note.id); setView('Notes'); }}><NotebookPen size={19}/><h3>{note.title}</h3><p>{note.nodes[0]?.text}</p><small>{note.date}</small></button>)}</div></div>;
 }
 
@@ -791,12 +760,6 @@ function CanvasPage() {
   }}/>;
 }
 
-function MemoryPage() {
-  const { state, update, workspace, openChat } = useWorkspace();
-  const memories = state.memories.filter(memory => memory.workspaceId === workspace.id);
-  return <div className="page"><div className="page-eyebrow"><Brain size={18}/>기억</div><h1>기억하고 싶은 내용을 모아 보세요.</h1><p className="page-subtitle">직접 선택해 저장한 구절을 다음 대화에 참고해요. 자동으로 기억에 추가하지 않아요.</p>{memories.length ? memories.map(memory => <article key={memory.id} className="memory-card"><textarea aria-label="저장한 기억" value={memory.content} rows={4} onChange={event => update(previous => ({ ...previous, memories: previous.memories.map(item => item.id === memory.id ? { ...item, content: event.target.value } : item) }))}/><footer><small>{memory.date}</small><button className="text-button" onClick={() => openChat(memory.chatId)}><MessageSquare size={14}/>원래 대화</button><IconButton icon={Trash2} label="기억 삭제" onClick={() => update(previous => ({ ...previous, memories: previous.memories.filter(item => item.id !== memory.id) }))}/></footer></article>) : <div className="empty-page"><Brain size={36} strokeWidth={1.3}/><h2>오래 간직할 생각을 위한 공간이에요.</h2><p>대화에서 기억하고 싶은 답변의 “기억하기”를 눌러 보세요.</p></div>}</div>;
-}
-
 function AppModal({ modal, onClose }) {
   const { state, update, workspace, config, createChat, setView, setNoteId, openChat, documents, setReader, notify } = useWorkspace();
   const [value, setValue] = useState(modal === 'workspace-settings' ? workspace.name : '');
@@ -829,7 +792,7 @@ function AppModal({ modal, onClose }) {
       <details><summary>API 설정</summary><p>서버는 <code>.env</code>에서 <code>LB_LLM_BASE_URL</code>, <code>LB_LLM_MODEL</code>, <code>LB_LLM_API_KEY</code>를 읽어요. 값을 변경하면 앱 서버를 다시 시작해 주세요. API 키는 서버에서만 사용해요.</p></details>
     </div>
     <div className="settings-section"><div className="page-eyebrow"><Search size={17}/>문서 검색</div><h3>Furiosa RNGD</h3><p>{config.embeddingModel}<br/>{config.rerankModel}</p><p>파일을 올리면 검색에 사용할 텍스트를 Furiosa에 자동으로 보내요.</p></div>
-    <div className="settings-section"><h3>작업 공간 백업</h3><p>대화, 필기, 노트, 캔버스, 기억, 개념은 서버의 data 폴더에 저장돼요. 업로드한 파일과 검색 데이터도 같은 곳에 있어요.</p><div className="settings-export-actions"><button className="subtle-button" onClick={() => openStudyReport(state, workspace, notify)}><FileText size={16}/>학습 PDF</button><button className="subtle-button" onClick={() => downloadJson(state, `learnboost-workspace-${dayKey()}.json`)}><Download size={16}/>작업 공간 내보내기 (JSON)</button></div></div>
+    <div className="settings-section"><h3>작업 공간 백업</h3><p>대화, 필기, 노트, 캔버스는 서버의 data 폴더에 저장돼요. 업로드한 파일과 검색 데이터도 같은 곳에 있어요.</p><div className="settings-export-actions"><button className="subtle-button" onClick={() => openStudyReport(state, workspace, notify)}><FileText size={16}/>학습 PDF</button><button className="subtle-button" onClick={() => downloadJson(state, `learnboost-workspace-${dayKey()}.json`)}><Download size={16}/>작업 공간 내보내기 (JSON)</button></div></div>
   </Modal>;
 }
 

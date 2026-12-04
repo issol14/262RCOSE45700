@@ -1,4 +1,4 @@
-// The 17 steps of the earlier demo walk-through, one to one, on these screens.
+// Regression checks for the demo walk-through.
 // Every step is timed and recorded as pass / fail / n-a; a failed step does not stop the run.
 // usage: BASE=http://127.0.0.1:8000 PDF=<file> OUT=<result.json> node e2e/flow17.mjs
 // Assumes an empty store. Questions fit the e-commerce issue paper used for the rehearsal.
@@ -17,7 +17,6 @@ const Q = {
   followUp: '그럼 그건 이커머스 시장에 어떤 영향을 줘요?',
   outside: '퓨리오사AI의 2025년 매출은 얼마인가요?',
   dangling: '그럼 그건 물가가 오르면 어떻게 돼요?',
-  memory: '용어는 쉬운 말로 풀어서 설명해 주세요.',
 };
 await mkdir(SHOTS, { recursive: true });
 
@@ -250,29 +249,13 @@ await run(14, 'note -> its answer in the chat', async () => {
   return 'the owning answer is on screen (no focus ring on these screens)';
 });
 
-await run(15, 'memory saved; confused spots listed', async () => {
-  await page.locator(`${pane} .message.assistant`).first().getByRole('button', { name: '기억하기' }).click();
-  await page.locator('.app-topbar').getByRole('button', { name: '기억', exact: true }).click();
-  await page.locator('.memory-card').first().waitFor({ timeout: 5000 });
-  const area = page.locator('.memory-card textarea').first();
-  await area.fill(Q.memory);
-  await page.waitForTimeout(1500);
-  const saved = (await records()).memories;
-  if (!saved.some(memory => memory.content === Q.memory)) throw new Error('the memory is not in the saved records');
-  await shot('15-memory');
-  const listed = await page.locator('.memory-card', { hasText: '헷갈' }).count();
-  const sent = chatBodies.at(-1)?.context || '';
-  return `partial: memory saved on the server; confused spots are not listed on the memory page (${listed} shown) — they are sent with each question instead (context of the last question ${sent.includes('헷갈') || sent.length ? `${sent.length} chars` : 'empty'})`;
-});
-
 await run(16, 'new chat starts clean', async () => {
   await page.getByRole('button', { name: '새 대화' }).click();
   const answer = await ask(Q.dangling);
   const body = chatBodies.at(-1);
   const turns = body.messages.filter(message => message.role === 'user').length;
   if (turns !== 1) throw new Error(`the new chat sent ${turns} user turns`);
-  if (!body.context.includes(Q.memory)) throw new Error('the saved memory was not sent with the new chat');
-  return `one user turn sent, memory + confused notes sent as context (${body.context.length} chars); ${await withheld(answer) ? 'withheld' : 'answered'}`;
+  return `one user turn sent, study notes sent as context (${body.context.length} chars); ${await withheld(answer) ? 'withheld' : 'answered'}`;
 });
 
 await run(17, 'switched back to the first chat', async () => {

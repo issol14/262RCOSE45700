@@ -1,6 +1,6 @@
 // Headless walk through the screens with any text PDF:
 // upload + live processing log, cited answer, highlight from cited rects, margin note (S4) and its
-// 헷갈려요 / 이해했어요 state, region question (S5), abstention (S3), annotated PDF (S8), canvas, concepts,
+// 헷갈려요 / 이해했어요 state, region question (S5), abstention (S3), annotated PDF (S8), canvas,
 // notes and journal, then: records come back from the server in a fresh browser, and a new
 // workspace starts with no documents.
 // usage: BASE=http://127.0.0.1:8000 PDF=<file> Q='<a question the PDF answers>' node e2e/smoke.mjs
@@ -119,14 +119,6 @@ try {
   const cards = await page.locator('.canvas-board > *').count();
   await shot(page, '5-canvas');
   step(`canvas opens (${cards} elements)`);
-
-  await nav('개념 정리');
-  await page.getByRole('button', { name: '개념 추가' }).click();
-  await page.locator('.concept-add input').first().fill('통신비밀보호법');
-  await page.locator('.concept-add').getByRole('button', { name: '추가' }).click();
-  await page.locator('.concept-entry', { hasText: '통신비밀보호법' }).first().waitFor();
-  await shot(page, '6-concepts');
-  step('concept added, understanding level shown');
 
   for (const label of ['노트', '일지']) { await nav(label); await page.locator('.page, .notes-layout, main').first().waitFor(); }
   step('notes and journal open');
