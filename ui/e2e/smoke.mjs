@@ -1,7 +1,7 @@
 // Headless walk through the screens with any text PDF:
 // upload + live processing log, cited answer, highlight from cited rects, margin note (S4) and its
 // 헷갈려요 / 이해했어요 state, region question (S5), abstention (S3), annotated PDF (S8), canvas,
-// notes and journal, then: records come back from the server in a fresh browser, and a new
+// notes, then: records come back from the server in a fresh browser, and a new
 // workspace starts with no documents.
 // usage: BASE=http://127.0.0.1:8000 PDF=<file> Q='<a question the PDF answers>' node e2e/smoke.mjs
 import { chromium } from 'playwright';
@@ -120,8 +120,9 @@ try {
   await shot(page, '5-canvas');
   step(`canvas opens (${cards} elements)`);
 
-  for (const label of ['노트', '일지']) { await nav(label); await page.locator('.page, .notes-layout, main').first().waitFor(); }
-  step('notes and journal open');
+  await nav('노트');
+  await page.locator('.notes-layout').waitFor();
+  step('notes open');
 
   // the records are on the server: a browser that has never been here shows the same work
   await page.waitForTimeout(1500);
