@@ -1,0 +1,7 @@
+.note-sources{margin-top:20px;border-top:1px solid var(--lb-hairline);padding-top:13px}
+.note-sources h3{margin:0 0 10px;font-size:13px}
+.note-source{margin-bottom:10px;padding:9px 12px;border:1px solid var(--lb-hairline);border-radius:9px}
+.note-source-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px}
+.note-source-heading .text-button{text-align:left;overflow-wrap:anywhere}
+.note-source img{display:block;width:auto;max-width:100%;max-height:360px;object-fit:contain;margin-top:8px}
+.note-source p{margin:8px 0 2px;color:var(--lb-text-sub);white-space:pre-wrap;overflow-wrap:anywhere}

@@ -88,7 +88,7 @@ def test_selection_question_is_not_rewritten_from_the_chat(pdf, llm):
     sel = {"page": 2, "text": "TTFT는 첫 토큰이 나올 때까지 걸린 시간이다.", "rects": [[0.1, 0.1, 0.9, 0.2]]}
     res = asyncio.run(pipeline.answer(["t-sel"], "이게 무슨 뜻이에요?", selection=sel,
                                       history=[("리랭킹이 뭐예요?", "순위를 다시 매긴다 [1].")]))
-    assert res["standalone"] is None and len(llm.calls) == 1       # no contextualize call
+    assert res["standalone"] is None and len(llm.calls) == 2       # classifier and answer, no contextualize
     assert res["retrieved"][0]["page"] == 2
 
 

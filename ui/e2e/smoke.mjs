@@ -1,7 +1,7 @@
 // Headless walk through the screens with any text PDF:
 // upload + live processing log, cited answer, highlight from cited rects, margin note (S4) and its
-// 헷갈려요 / 이해했어요 state, region question (S5), abstention (S3), annotated PDF (S8), canvas, concepts,
-// notes, journal, tasks, then: records come back from the server in a fresh browser, and a new
+// 헷갈려요 / 이해했어요 state, region question (S5), abstention (S3), annotated PDF (S8), canvas,
+// notes, then: records come back from the server in a fresh browser, and a new
 // workspace starts with no documents.
 // usage: BASE=http://127.0.0.1:8000 PDF=<file> Q='<a question the PDF answers>' node e2e/smoke.mjs
 import { chromium } from 'playwright';
@@ -120,19 +120,13 @@ try {
   await shot(page, '5-canvas');
   step(`canvas opens (${cards} elements)`);
 
-  await nav('개념 정리');
-  await page.getByRole('button', { name: '개념 추가' }).click();
-  await page.locator('.concept-add input').first().fill('통신비밀보호법');
-  await page.locator('.concept-add').getByRole('button', { name: '추가' }).click();
-  await page.locator('.concept-entry', { hasText: '통신비밀보호법' }).first().waitFor();
-  await shot(page, '6-concepts');
-  step('concept added, understanding level shown');
-
-  for (const label of ['노트', '일지', '할 일']) { await nav(label); await page.locator('.page, .notes-layout, main').first().waitFor(); }
-  await page.locator('input[aria-label="새 할 일"]').fill('3쪽 다시 읽기');
-  await page.keyboard.press('Enter');
-  await page.locator('.task-row', { hasText: '3쪽 다시 읽기' }).waitFor();
-  step('notes, journal, tasks open; task added');
+  await page.locator('.canvas-toolbar').getByRole('button', { name: '새 노트', exact: true }).click();
+  const noteTitle = page.locator('.note-title');
+  await noteTitle.waitFor();
+  await noteTitle.fill('캔버스에서 만든 노트');
+  await nav('캔버스');
+  await page.locator('.canvas-card').filter({ hasText: '캔버스에서 만든 노트' }).first().waitFor();
+  step('canvas new note opens the editor and stays placed');
 
   // the records are on the server: a browser that has never been here shows the same work
   await page.waitForTimeout(1500);
@@ -141,14 +135,12 @@ try {
   await second.goto(BASE);
   await second.locator('.sidebar .recent-item').first().waitFor({ timeout: 15000 });
   const chats = await second.locator('.sidebar .recent-item').count();
-  await second.locator('.sidebar nav .nav-item', { hasText: '할 일' }).first().click();
-  await second.locator('.task-row', { hasText: '3쪽 다시 읽기' }).waitFor({ timeout: 10000 });
   await second.locator('.sidebar nav .nav-item', { hasText: '문서' }).first().click();
   await second.locator('.document-name').first().click();
   await second.getByRole('button', { name: /^필기 \d+$/ }).click();
   await second.locator('.reader-notes li button').first().click();
   await second.locator('.reader-note button.note-status.understood').first().waitFor({ timeout: 10000 });
-  step(`fresh browser: ${chats} chats, the task and the note state came back from the server`);
+  step(`fresh browser: ${chats} chats, the note state came back from the server`);
 
   // documents belong to their workspace
   await second.getByRole('button', { name: '새 작업 공간' }).click();

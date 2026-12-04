@@ -84,10 +84,11 @@ def _extra(model):
 
 
 async def chat(messages, model=None, temperature=0.7, top_p=0.8, max_tokens=700, seed=None, on_token=None):
-    """Stream a completion. Returns (text, ttft_s, total_s)."""
+    """Stream a completion. Returns (text, ttft_s, finish_reason)."""
     model = model or config.LLM_MODEL
     t0 = time.perf_counter()
     ttft = None
+    finish_reason = None
     out = []
     stream = await client().chat.completions.create(
         model=model, messages=messages, temperature=temperature, top_p=top_p,
@@ -104,7 +105,9 @@ async def chat(messages, model=None, temperature=0.7, top_p=0.8, max_tokens=700,
             raise RuntimeError(f"생성 서버가 {STREAM_IDLE_S}초 동안 응답하지 않았습니다")
         if not ev.choices:
             continue
-        d = ev.choices[0].delta.content or ""
+        choice = ev.choices[0]
+        finish_reason = choice.finish_reason or finish_reason
+        d = choice.delta.content or ""
         if d:
             if ttft is None:
                 ttft = time.perf_counter() - t0
@@ -112,7 +115,7 @@ async def chat(messages, model=None, temperature=0.7, top_p=0.8, max_tokens=700,
             if on_token:
                 await on_token(d)
     text = re.sub(r"<think>.*?</think>", "", "".join(out), flags=re.S).strip()
-    return text, ttft, time.perf_counter() - t0
+    return text, ttft, finish_reason
 
 
 async def rewrite(question, model=None):
