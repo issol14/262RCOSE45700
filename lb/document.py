@@ -77,3 +77,39 @@ def _result(question, standalone, passages, text, citations, started, failed_gat
             "abstained": text is None, "gate": text is None and failed_gate,
             "citations": citations, "retrieved": _retrieved(passages), "top_score": _score(passages),
             "ttft_s": elapsed if text else None, "retrieval_s": None, "total_s": elapsed}
+
+
+async def answer(doc_ids, question, *, standalone=None, selection=None, chat_quote=None, doc_names=None,
+                 memory=None, model=None, mode="hybrid_rerank", tau=None, passages=None,
+                 on_token=None, on_step=None):
+    started = time.perf_counter()
+    resolved = standalone or question
+    request = _question_text(question, chat_quote)
+    if on_step:
+        await on_step("read", "첨부 문서를 읽고 답변을 준비하고 있어요.", None, False)
+    kind = await intent.classify(resolved, model=model, quote=(selection or {}).get("text") or chat_quote)
+    if kind == intent.SUMMARY and not selection:
+        result = await summarize.summarize(doc_ids, resolved, doc_names=doc_names, model=model)
+        result["question"], result["standalone"] = question, standalone
+        if on_token and not result["abstained"]:
+            await on_token(result["text"])
+        return result
+
+    query = _query(resolved, selection, chat_quote)
+    tau = config.ABSTAIN_TAU if tau is None else tau
+    if passages is None:
+        passages = await asyncio.to_thread(retrieve.retrieve_many, doc_ids, [query], query)
+    weak = _weak(passages, tau)
+    text, citations = None, []
+    if passages and not weak:
+        text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
+    if text is None:
+        passages = await evidence.recover(doc_ids, query, passages, mode=mode, model=model)
+        if passages:
+            text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
+            if text and not await _verified(request if not standalone else _question_text(standalone, chat_quote),
+                                            text, citations, model):
+                text, citations = None, []
+    if on_token and text:
+        await on_token(text)
+    return _result(question, standalone, passages, text, citations, started, weak)
