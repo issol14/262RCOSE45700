@@ -238,3 +238,23 @@ def test_malformed_records_are_refused_whole(client):
         assert save(client, [good, bad]).status_code == 400
     assert client.post("/api/records", json={"upserts": "all"}).status_code == 400
     assert client.get("/api/records").json() == before
+
+
+def test_document_summary_cites_multiple_pages_without_exposing_the_route(client, doc, llm):
+    from lb import intent, summarize
+
+    def reply(messages):
+        system = messages[0]["content"]
+        if system == intent.SYSTEM:
+            return "summary"
+        if system == summarize.SECTION_SYSTEM:
+            prompt = messages[-1]["content"]
+            assert all(f"PDF {p}쪽" in prompt for p in (1, 2, 3))
+            return "검색 순위를 조정하고 [1], 응답 시간 [2]과 배치 크기 [3]를 살펴봅니다."
+        return "검색과 응답 시간의 관계"
+
+    llm.reply = reply
+    events, done = chat(client, messages=user("문서내용을 요약해줘"), documentIds=[doc["id"]], documentOnly=True)
+    assert not done.get("abstained") and {source["page"] for source in done["sources"]} == {1, 2, 3}
+    assert [event["content"] for event in events if event["type"] == "delta"] == [done["content"]]
+    assert all(event["message"] != "summary" for event in events if event["type"] == "progress")
