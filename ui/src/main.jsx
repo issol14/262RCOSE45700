@@ -3,6 +3,9 @@ import './tokens.css';
 import React, { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AssistantMarkdown } from './markdown.js';
+import { NoteSources } from './note-sources.jsx';
+import { noteSourceLocation, noteSourceSlots } from './note-sources.js';
+import { captureNoteSources } from './note-sources.js';
 import { noteTitle } from './note-title.js';
 import { CanvasWorkspace } from './canvas-page.jsx';
 import { openStudyReport } from './study-report.js';
@@ -209,12 +212,15 @@ function App() {
     update(previous => ({ ...previous, chats: [...previous.chats, child], activeChatId: previous.branchId === chat.id ? previous.activeChatId : chat.id, branchId: chatId }));
     setView('Chat');
   }
-  function addNote(title = '제목 없는 노트', content = '') {
-    const note = { id: uid(), workspaceId: workspace.id, title, date: dayKey(), nodes: [{ id: uid(), text: content, depth: 0 }] };
+  function addNote(title = '제목 없는 노트', content = '', sources = []) {
+    const note = { id: uid(), workspaceId: workspace.id, title, date: dayKey(), nodes: [{ id: uid(), text: content, depth: 0 }], ...(sources.length ? { sources } : {}) };
     update(previous => ({ ...previous, notes: [...previous.notes, note] }));
     setNoteId(note.id); return note;
   }
-  function capture(content, question) { addNote(noteTitle(content, question), content); notify('노트에 저장했어요.'); }
+  function capture(content, question, sources = []) {
+    addNote(noteTitle(content, question), content, sources);
+    notify('노트에 저장했어요.');
+  }
   const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, showContextMenu, chatMenu, workspaceMenu };
   const workspaceChats = state.chats.filter(chat => chat.workspaceId === workspace.id);
   const activeChat = state.chats.find(chat => chat.id === state.activeChatId && chat.workspaceId === workspace.id);
@@ -392,11 +398,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
       {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
-        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content, chat.messages.slice(0, chat.messages.indexOf(message)).findLast(item => item.role === 'user')?.content)}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
+        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content, chat.messages.slice(0, chat.messages.indexOf(message)).findLast(item => item.role === 'user')?.content, captureNoteSources(message.content, message.sources))}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
       {busy && <article className="message assistant"><AnswerProgress steps={searchOnly ? ['문서에서 찾고 있어요'] : progress} busy/>{streamText && <div className="markdown"><AssistantMarkdown>{streamText}</AssistantMarkdown></div>}</article>}
     </div>
-    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text))}><NotebookPen size={15}/>노트</button><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
+    {selection && <div className="selection-toolbar" onMouseDown={event => event.preventDefault()}><span>“{selection.text.slice(0, 48)}”</span><button onClick={() => actOnSelection(item => branch(chat, item.message, item.text))}><GitBranch size={15}/>대화 이어가기</button><button onClick={() => actOnSelection(item => capture(item.text, undefined, captureNoteSources(item.text, item.message.sources)))}><NotebookPen size={15}/>노트</button><IconButton icon={X} label="선택 도구 닫기" onClick={() => actOnSelection(() => {})}/></div>}
     {error && <div className="inline-error" role="alert">{error}<button onClick={() => setModal('settings')}>연결 설정</button></div>}
     {chat.documentQuote && <div className="composer-quote-row">
       <DocumentQuoteButton quote={chat.documentQuote} onOpen={setReader}/>
@@ -417,7 +423,7 @@ function WorkspacePage() {
 }
 
 function NotesPage() {
-  const { state, update, workspace, noteId, setNoteId, addNote, createChat, showContextMenu } = useWorkspace();
+  const { state, update, workspace, noteId, setNoteId, addNote, createChat, showContextMenu, documents, setReader } = useWorkspace();
   const [editing, setEditing] = useState(false);
   const [filter, setFilter] = useState('all');
   const [query, setQuery] = useState('');
@@ -433,6 +439,7 @@ function NotesPage() {
   });
   const note = visible.find(item => item.id === noteId) || visible[0];
   const body = note?.nodes.map(node => node.text).join('\n\n') || '';
+  const availableSources = note?.sources?.filter(source => documents.some(doc => doc.id === source.documentId));
   useEffect(() => setEditing(false), [note?.id]);
   const modify = patch => update(previous => ({ ...previous,
     notes: previous.notes.map(item => item.id === note.id ? { ...item, ...patch } : item),
@@ -515,7 +522,8 @@ function NotesPage() {
       {editing || !body ? <textarea className="note-prose-input" aria-label="노트 본문" value={body} rows={8}
         placeholder="핵심만 간단히 적어 보세요."
         onChange={event => modify({ nodes: [{ id: note.nodes[0]?.id || uid(), depth: 0, text: event.target.value }] })}/>
-        : <div className="markdown note-prose"><AssistantMarkdown>{body}</AssistantMarkdown></div>}
+        : <div className="markdown note-prose"><AssistantMarkdown sources={noteSourceSlots(availableSources)} onSource={source => setReader({ ...noteSourceLocation(source), jump: uid() })}>{body}</AssistantMarkdown></div>}
+      <NoteSources sources={note.sources} documents={documents} onOpen={setReader}/>
       <div className="note-prose-actions">
         {body && <button className="text-button" onClick={() => setEditing(!editing)}>{editing ? '미리보기' : '편집'}</button>}
         {body && <button className="text-button" onClick={() => createChat(`다음 노트에 대해 함께 이야기해 주세요. 제목: "${note.title}"\n${body}`)}><MessageSquare size={15}/>이 노트로 질문</button>}
@@ -783,7 +791,7 @@ function DocumentReader({ reader, onClose }) {
     {selectedText && !selectedRegion && <div className="reader-quote-toolbar" onMouseDown={event => event.preventDefault()}>
       <span className="reader-quote-preview">{selectedText.page}쪽 “{selectedText.text}”</span>
       <button className="primary-button" onClick={() => startQuestion(selectedText)}><MessageSquare size={15}/>이 부분 질문하기</button>
-      <button className="subtle-button" onClick={() => capture(selectedText.text)}><NotebookPen size={15}/>노트에 저장</button>
+      <button className="subtle-button" onClick={() => capture(selectedText.text, undefined, doc ? [{ ...selectedText, documentId: doc.id, name: doc.name }] : [])}><NotebookPen size={15}/>노트에 저장</button>
       <IconButton icon={X} label="선택 구절 닫기" onClick={() => { window.getSelection()?.removeAllRanges(); setSelectedText(null); }}/>
     </div>}
   </aside>;

@@ -4,6 +4,7 @@ import asyncio
 import threading
 import time
 import unicodedata
+from base64 import b64decode
 from urllib.parse import quote
 
 import fitz
@@ -122,6 +123,26 @@ def document_file(did: str):
     if not p.exists():
         raise HTTPException(404, "문서를 찾을 수 없어요.")
     return FileResponse(p, media_type="application/pdf", headers={"X-Content-Type-Options": "nosniff"})
+
+
+@router.get("/documents/{did}/preview/{page}")
+def document_preview(did: str, page: int, bounds: str | None = None):
+    doc = get(did)
+    path = DOCS / f"{did}.pdf"
+    if not 1 <= page <= (doc["pages_total"] or 0) or not path.is_file():
+        raise HTTPException(404, "이 PDF 쪽을 찾을 수 없어요.")
+    area = {"x": 0, "y": 0, "width": 1, "height": 1}
+    if bounds is not None:
+        try:
+            x, y, w, h = map(float, bounds.split(","))
+        except ValueError:
+            raise HTTPException(400, "PDF 미리보기 영역을 확인해 주세요.") from None
+        area = {"x": x, "y": y, "width": w, "height": h}
+        if not region.valid(area):
+            raise HTTPException(400, "PDF 미리보기 영역을 확인해 주세요.")
+    image, _ = region.render(path, page, area)
+    return Response(b64decode(image.split(",", 1)[1]), media_type="image/jpeg",
+                    headers={"X-Content-Type-Options": "nosniff"})
 
 
 @router.get("/documents/{did}/text")
