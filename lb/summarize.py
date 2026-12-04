@@ -64,3 +64,42 @@ def _validated(text, allowed, max_number):
     text = generate.normalize_citations(text.strip(), max_number)
     clean = _CITATION.sub(check, text)
     return (clean, found) if found and not generate.is_abstain(clean) else None
+
+
+def _result(question, passages, summary, start, partial=False):
+    if summary:
+        text, refs = summary
+        retained = sorted(refs)[:MAX_CITATIONS]
+        numbering = {old: new for new, old in enumerate(retained, 1)}
+
+        def renumber(mark):
+            number = numbering.get(int(mark[1]))
+            return f"[{number}]" if number is not None else ""
+
+        text = _CITATION.sub(renumber, text)
+        passages = [passages[number - 1] for number in retained]
+        if partial:
+            text = "읽은 구간을 기준으로 요약했어요. 일부 구간의 요약은 완료되지 않았어요.\n\n" + text
+    else:
+        text, passages = generate.ABSTAIN, []
+    elapsed = time.perf_counter() - start
+    return {
+        "question": question, "standalone": None, "rewritten": None, "text": text,
+        "retrieved": [{"doc_id": p["doc_id"], "page": p["chunk"]["page"],
+                       "chunk_id": p["chunk"]["id"], "rerank": None} for p in passages],
+        "citations": generate.parse_citations(text, passages), "gate": False,
+        "abstained": summary is None, "top_score": None, "ttft_s": elapsed if summary else None,
+        "total_s": elapsed,
+    }
+
+
+def _combine_sections(sections):
+    combined, refs, size = [], set(), 0
+    for text, cited in sections:
+        if size + len(text) + 2 > FALLBACK_CHARS:
+            break
+        combined.append(text)
+        refs.update(cited)
+        size += len(text) + 2
+    summary = ("\n\n".join(combined), refs) if combined else None
+    return summary, len(combined) != len(sections)
