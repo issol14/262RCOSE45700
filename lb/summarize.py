@@ -103,3 +103,35 @@ def _combine_sections(sections):
         size += len(text) + 2
     summary = ("\n\n".join(combined), refs) if combined else None
     return summary, len(combined) != len(sections)
+
+
+async def summarize(doc_ids, question, doc_names=None, model=None):
+    """Read the whole indexed scope in document order, with bounded model inputs."""
+    start = time.perf_counter()
+    passages = await asyncio.to_thread(_gather_passages, doc_ids)
+    sections = list(_section_inputs(passages, doc_names or {}))
+    semaphore = asyncio.Semaphore(CONCURRENCY)
+
+    async def ask(source, refs, system, max_tokens):
+        async with semaphore:
+            text, _, finish = await generate.chat(
+                [{"role": "system", "content": system},
+                 {"role": "user", "content": f"[자료]\n{source}\n\n[요청] {question}"}],
+                model=model, temperature=0.1, max_tokens=max_tokens)
+        return None if finish == "length" else _validated(text, refs, len(passages))
+
+    drafts = await asyncio.gather(*(ask(source, refs, SECTION_SYSTEM, 1400 if len(sections) == 1 else 500)
+                                    for source, refs in sections))
+    partial = False
+    while True:
+        available = [draft for draft in drafts if draft is not None]
+        partial = partial or len(available) != len(drafts)
+        if len(available) <= 1:
+            return _result(question, passages, available[0] if available else None, start, partial)
+        groups = [available[i:i + MERGE_WIDTH] for i in range(0, len(available), MERGE_WIDTH)]
+        drafts = await asyncio.gather(
+            *(ask("\n\n".join(text for text, _ in group), set().union(*(refs for _, refs in group)),
+                  MERGE_SYSTEM, 1400 if len(groups) == 1 else 500) for group in groups))
+        if all(draft is None for draft in drafts):
+            combined, omitted = _combine_sections(available)
+            return _result(question, passages, combined, start, partial or omitted)
