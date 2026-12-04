@@ -40,3 +40,13 @@
 .note-prose-actions{display:flex;gap:16px;margin-top:16px}
 .notes-list>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .notes-list>button>svg{flex:none}
+
+.note-search,.note-folder-form{display:flex;align-items:center;gap:5px;margin:4px 5px 8px;padding:5px;border:1px solid var(--lb-hairline);border-radius:6px}
+.note-search input,.note-folder-form input{width:100%;min-width:0;border:0;background:none;font:inherit;font-size:12px}
+.note-folders{display:grid;gap:2px}
+.note-folders button{display:flex;align-items:center;gap:5px;text-align:left;padding:6px;border-radius:6px;font-size:12px}
+.note-folders button[aria-pressed=true]{background:var(--lb-primary-weak)}
+.note-folders button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.note-folder-actions{display:flex;align-items:center;justify-content:space-between;margin:0 5px 8px;border-bottom:1px solid var(--lb-hairline)}
+.note-folder-picker{display:flex;align-items:center;gap:6px;margin-left:auto;margin-right:8px}
+.note-folder-picker select{max-width:12rem}
