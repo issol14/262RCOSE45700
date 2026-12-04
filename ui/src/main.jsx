@@ -462,7 +462,7 @@ function WorkspacePage() {
 }
 
 function NotesPage() {
-  const { state, update, workspace, noteId, setNoteId, addNote, createChat, notify, showContextMenu } = useWorkspace();
+  const { state, update, workspace, noteId, setNoteId, addNote, createChat, showContextMenu } = useWorkspace();
   const [focusedNode, setFocusedNode] = useState(null);
   const notes = state.notes.filter(note => note.workspaceId === workspace.id);
   const note = notes.find(item => item.id === noteId) || notes[0];
@@ -503,7 +503,7 @@ function NotesPage() {
       if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); addBullet(index); }
       if (event.key === 'Tab') { event.preventDefault(); modify({ nodes: note.nodes.map(item => item.id === node.id ? { ...item, depth: Math.max(0, Math.min((note.nodes[index - 1]?.depth ?? -1) + 1, item.depth + (event.shiftKey ? -1 : 1))) } : item) }); }
       if (event.key === 'Backspace' && !node.text && note.nodes.length > 1) { event.preventDefault(); modify({ nodes: note.nodes.filter(item => item.id !== node.id) }); }
-    }}/><div className="node-actions"><IconButton icon={MessageSquare} label="이 항목을 AI에게 질문하기" onClick={() => createChat(`다음 아이디어를 함께 살펴봐 주세요: ${node.text}`)}/><IconButton icon={Check} label="할 일로 추가" onClick={() => { update(previous => ({ ...previous, tasks: [...previous.tasks, { id: uid(), workspaceId: workspace.id, text: node.text, due: dayKey(), done: false }] })); notify('오늘의 할 일에 추가했어요.'); }}/></div></div>;
+    }}/><div className="node-actions"><IconButton icon={MessageSquare} label="이 항목을 AI에게 질문하기" onClick={() => createChat(`다음 아이디어를 함께 살펴봐 주세요: ${node.text}`)}/></div></div>;
   })}</div><button className="text-button add-bullet" onClick={() => addBullet(note.nodes.length - 1)}><Plus size={16}/>항목 추가</button><div className="editor-help">Enter: 항목 추가 · Tab: 들여쓰기 · Shift + Tab: 내어쓰기</div><h4 className="section-title">노트에서 생각 이어가기</h4><button className="subtle-button" onClick={() => createChat(`다음 노트에 대해 함께 이야기해 주세요. 제목: "${note.title}"\n${note.nodes.map(node => node.text).join('\n')}`)}><MessageSquare size={16}/>이 노트로 대화 시작하기</button></> : <div className="empty-page"><NotebookPen size={32}/><h2>간직하고 싶은 생각을 적어 보세요.</h2><button className="primary-button" onClick={() => addNote()}>첫 노트 만들기</button></div>}</div></div>;
 }
 
@@ -514,8 +514,7 @@ function JournalPage() {
     const date = new Date(); date.setDate(date.getDate() - index); const key = dayKey(date);
     const notes = state.notes.filter(note => note.date === key && note.workspaceId === workspace.id);
     const chats = state.chats.filter(chat => chat.date === key && chat.workspaceId === workspace.id);
-    const tasks = state.tasks.filter(task => task.due === key && task.workspaceId === workspace.id);
-    return <section className="journal-day" key={key}><span className="page-eyebrow">{index === 0 ? '오늘' : index === 1 ? '어제' : date.toLocaleDateString('ko-KR', { weekday: 'long' })}</span><h2>{date.toLocaleDateString('ko-KR', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>{tasks.length > 0 && <div className="journal-tasks"><div className="task-progress"><span style={{ width: `${tasks.filter(task => task.done).length / tasks.length * 100}%` }}/></div><small>{tasks.length}개 중 {tasks.filter(task => task.done).length}개 완료</small>{tasks.map(task => <label className={`task-row ${task.done ? 'done' : ''}`} key={task.id}><input type="checkbox" checked={task.done} onChange={() => update(previous => ({ ...previous, tasks: previous.tasks.map(item => item.id === task.id ? { ...item, done: !item.done } : item) }))}/><span>{task.text}</span></label>)}</div>}{notes.map(note => <button className="journal-note" key={note.id} onClick={() => { setNoteId(note.id); setView('Notes'); }}><span>•</span><div><strong>{note.title}</strong><p>{note.nodes[0]?.text}</p></div></button>)}{!notes.length && !tasks.length && <button className="journal-placeholder" onClick={() => { const note = addNote('일지 노트'); update(previous => ({ ...previous, notes: previous.notes.map(item => item.id === note.id ? { ...item, date: key } : item) })); setView('Notes'); }}>• 어떤 생각이 떠오르나요?</button>}<div className="journal-links">{chats.map(chat => <button key={chat.id} onClick={() => openChat(chat.id)}><MessageSquare size={13}/>{chat.title}</button>)}</div></section>;
+    return <section className="journal-day" key={key}><span className="page-eyebrow">{index === 0 ? '오늘' : index === 1 ? '어제' : date.toLocaleDateString('ko-KR', { weekday: 'long' })}</span><h2>{date.toLocaleDateString('ko-KR', { weekday: 'long', day: 'numeric', month: 'long' })}</h2>{notes.map(note => <button className="journal-note" key={note.id} onClick={() => { setNoteId(note.id); setView('Notes'); }}><span>•</span><div><strong>{note.title}</strong><p>{note.nodes[0]?.text}</p></div></button>)}{!notes.length && <button className="journal-placeholder" onClick={() => { const note = addNote('일지 노트'); update(previous => ({ ...previous, notes: previous.notes.map(item => item.id === note.id ? { ...item, date: key } : item) })); setView('Notes'); }}>• 어떤 생각이 떠오르나요?</button>}<div className="journal-links">{chats.map(chat => <button key={chat.id} onClick={() => openChat(chat.id)}><MessageSquare size={13}/>{chat.title}</button>)}</div></section>;
   })}<button className="subtle-button" onClick={() => setDayCount(dayCount + 7)}><Clock size={16}/>이전 기록 더 보기</button></div>;
 }
 
