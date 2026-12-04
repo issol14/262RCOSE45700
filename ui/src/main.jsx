@@ -790,8 +790,8 @@ function DocumentReader({ reader, onClose }) {
 }
 
 function CanvasPage() {
-  const { state, update, workspace, setView, setNoteId, notify } = useWorkspace();
-  return <CanvasWorkspace key={workspace.id} state={state} update={update} workspace={workspace} Dialog={Modal} IconButton={IconButton} notify={notify} onOpenNote={note => {
+  const { state, update, workspace, setView, setNoteId, addNote, notify } = useWorkspace();
+  return <CanvasWorkspace key={workspace.id} state={state} update={update} workspace={workspace} Dialog={Modal} IconButton={IconButton} notify={notify} onCreateNote={addNote} onOpenNote={note => {
     setNoteId(note.id);
     setView('Notes');
   }}/>;

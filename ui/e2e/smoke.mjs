@@ -120,9 +120,13 @@ try {
   await shot(page, '5-canvas');
   step(`canvas opens (${cards} elements)`);
 
-  await nav('노트');
-  await page.locator('.notes-layout').waitFor();
-  step('notes open');
+  await page.locator('.canvas-toolbar').getByRole('button', { name: '새 노트', exact: true }).click();
+  const noteTitle = page.locator('.note-title');
+  await noteTitle.waitFor();
+  await noteTitle.fill('캔버스에서 만든 노트');
+  await nav('캔버스');
+  await page.locator('.canvas-card').filter({ hasText: '캔버스에서 만든 노트' }).first().waitFor();
+  step('canvas new note opens the editor and stays placed');
 
   // the records are on the server: a browser that has never been here shows the same work
   await page.waitForTimeout(1500);
