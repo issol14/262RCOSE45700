@@ -49,3 +49,18 @@ def _section_inputs(passages, doc_names):
             size += len(line) + 2
     if lines:
         yield "\n\n".join(lines), refs
+
+
+def _validated(text, allowed, max_number):
+    found = set()
+
+    def check(mark):
+        number = int(mark[1])
+        if number not in allowed:
+            return ""
+        found.add(number)
+        return f"[{number}]"
+
+    text = generate.normalize_citations(text.strip(), max_number)
+    clean = _CITATION.sub(check, text)
+    return (clean, found) if found and not generate.is_abstain(clean) else None
