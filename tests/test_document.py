@@ -33,6 +33,8 @@ def test_inference_uses_premises_even_for_a_question_with_no_calculation_keyword
         system = messages[0]["content"]
         if system == intent.SYSTEM:
             return "inference"
+        if system == document._VERIFY:
+            return "YES"
         assert system == document._INFERENCE
         return "한 상자에 8개씩 6상자 [1]라서 총 48개예요."
 
