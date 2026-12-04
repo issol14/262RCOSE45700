@@ -5,7 +5,6 @@ import { createRoot } from 'react-dom/client';
 import { AssistantMarkdown } from './markdown.js';
 import { CanvasWorkspace } from './canvas-page.jsx';
 import { openStudyReport } from './study-report.js';
-import { applyConceptSuggestions, learningProfile, workspaceConcepts } from './concepts.js';
 import { ModelPicker } from './model-picker.jsx';
 import { ContextMenu } from './context-menu.jsx';
 import { removeWorkspace } from './workspace-actions.js';
@@ -108,16 +107,6 @@ function App() {
       { label: '대화 열기', icon: MessageSquare, action: () => openChat(chat.id) },
       { label: chat.pinned ? '고정 해제' : '대화 고정', icon: Pin, action: () => update(previous => ({ ...previous, chats: previous.chats.map(item => item.id === chat.id ? { ...item, pinned: !item.pinned } : item) })) },
     ]);
-  }
-
-  function reviewConcepts(workspaceId, snapshot, question, answer) {
-    void api('/concepts/suggest', { method: 'POST', body: JSON.stringify({
-      learningProfile: learningProfile(snapshot), question: question.slice(0, 4000), answer: answer.slice(0, 6000),
-    }) }).then(suggestions => {
-      if (!suggestions.additions.length && !suggestions.updates.length) return;
-      const revision = uid();
-      update(previous => applyConceptSuggestions(previous, workspaceId, snapshot, suggestions, revision));
-    }).catch(() => {});
   }
 
   const currentWorkspace = useRef(workspace.id);
@@ -225,7 +214,7 @@ function App() {
     setNoteId(note.id); return note;
   }
   function capture(content) { addNote(content.slice(0, 50), content); notify('노트와 오늘의 일지에 저장했어요.'); }
-  const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, reviewConcepts, showContextMenu, chatMenu, workspaceMenu };
+  const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, showContextMenu, chatMenu, workspaceMenu };
   const workspaceChats = state.chats.filter(chat => chat.workspaceId === workspace.id);
   const activeChat = state.chats.find(chat => chat.id === state.activeChatId && chat.workspaceId === workspace.id);
   const branchChat = state.chats.find(chat => chat.id === state.branchId && chat.workspaceId === workspace.id);
@@ -300,7 +289,7 @@ function AnswerSources({ message, onOpen }) {
 }
 
 function ChatPane({ chat, side = false, jumpTo, covered = false }) {
-  const { state, update, config, documents, workspace, setView, setReader, setModal, branch, capture, notify, openChat, reviewConcepts } = useWorkspace();
+  const { state, update, config, documents, workspace, setView, setReader, setModal, branch, capture, notify, openChat } = useWorkspace();
   const [input, setInput] = useState(chat.draft || '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -359,8 +348,7 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
     setInput(''); setBusy(true); setError(''); setStreamText(''); setProgress([]);
     abort.current = new AbortController();
     try {
-      const context = [workspace.instructions || '', ...state.memories.filter(memory => memory.workspaceId === workspace.id).map(memory => memory.content), confusedNotes(state.chats.filter(item => item.workspaceId === workspace.id))].filter(Boolean).join('\n\n');
-      const concepts = workspaceConcepts(state, workspace.id);
+      const context = [workspace.instructions || '', confusedNotes(state.chats.filter(item => item.workspaceId === workspace.id))].filter(Boolean).join('\n\n');
       const progressSteps = [];
       const result = await api('/chat', {
         method: 'POST',
@@ -373,7 +361,6 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
           context,
           searchOnly,
           documentOnly: chat.documentOnly ?? true,
-          learningProfile: learningProfile(concepts),
           model: model || undefined,
           stream: !searchOnly,
         }),
@@ -387,7 +374,6 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       });
       const answer = { id: uid(), role: 'assistant', content: searchOnly ? (result.sources.length ? '선택한 문서에서 찾은 구절이에요.' : '검색 준비가 된 문서를 대화에 첨부해 주세요.') : result.content, sources: result.sources, model: searchOnly ? 'Furiosa 문서 검색' : result.model, progress: progressSteps, ...(result.abstained ? { abstained: true } : {}), ...(result.ungrounded ? { ungrounded: true } : {}), ...(result.pdfNote ? { pdfNotes: { [result.pdfNote.number]: { memo: result.pdfNote.memo, status: 'confused' } } } : {}), ...(searchOnly ? {} : { measured: { latencyS: result.latencyS, topScore: result.topScore, gate: result.gate } }) };
       update(previous => ({ ...previous, chats: previous.chats.map(item => item.id === chat.id ? { ...item, messages: [...item.messages, answer] } : item) }));
-      if (!searchOnly && !result.abstained) reviewConcepts(workspace.id, concepts, question, answer.content);
       if (result.truncated) notify('답변 길이 제한에 도달했어요. “이어서 설명해 줘”라고 요청하면 계속할 수 있어요.');
     } catch (failure) {
       update(previous => ({ ...previous, chats: previous.chats.map(item => item.id === chat.id ? { ...item, messages: item.messages.filter(message => message.id !== userMessage.id) } : item) }));
