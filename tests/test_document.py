@@ -99,3 +99,34 @@ def test_recovers_when_model_cannot_answer_from_high_ranked_passage(monkeypatch,
     result = asyncio.run(pipeline.answer(["doc"], "상자는 몇 개야?", passages=[_passage()]))
     assert result["text"] == "6상자예요 [1]."
     assert not result["gate"]
+
+
+def test_rewrites_paper_answer_when_outside_background_dominate(monkeypatch, llm):
+    passage = _passage()
+    passage["chunk"]["text"] = "이 논문은 한 기관의 데이터만 사용해 모델 성능을 평가했다."
+    calls = iter([
+        "inference",
+        "다기관 데이터가 가장 중요합니다. 이 논문도 여러 국가에서 일반화했습니다 [1].",
+        "NO",
+        "논문은 한 기관에서만 평가했습니다 [1]. 다른 기관에도 같은 성능이 나오는지는 이 결과로 판단하기 어렵습니다. "
+        "참고 배경으로, 일반적으로 기관 간 외부 검증은 이런 한계를 살피는 방법입니다.",
+        "YES",
+    ])
+    llm.reply = lambda _: next(calls)
+
+    async def recover(*args, **kwargs):
+        return [passage]
+
+    monkeypatch.setattr(document.evidence, "recover", recover)
+    visible = []
+
+    async def token(text):
+        visible.append(text)
+
+    result = asyncio.run(pipeline.answer(
+        ["doc"], "이 논문 결과를 다른 기관에도 적용할 수 있을까?", passages=[passage], on_token=token,
+    ))
+    assert not result["abstained"]
+    assert visible == [result["text"]]
+    assert "한 기관에서만 평가했습니다 [1]" in result["text"]
+    assert "참고 배경" in result["text"] and "여러 국가" not in result["text"]
