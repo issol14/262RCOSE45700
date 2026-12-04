@@ -35,3 +35,16 @@ def parse(text):
     if isinstance(parsed, str) and parsed.strip().casefold() in (SUMMARY, INFERENCE, FACTS):
         return parsed.strip().casefold()
     return FACTS
+
+
+async def classify(question, model=None, *, quote=None):
+    """Classify the resolved question without streaming anything to the user."""
+    payload = {"question": question}
+    if quote:
+        payload["quoted_context"] = quote
+    text, _, finish = await generate.chat(
+        [{"role": "system", "content": SYSTEM},
+         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+        model=model, temperature=0, max_tokens=128,
+    )
+    return FACTS if finish in {"length", "content_filter"} else parse(text)
