@@ -34,3 +34,9 @@
 .item-context-menu button{display:flex;width:100%;min-height:34px;align-items:center;gap:8px;padding:6px 9px;text-align:left;border-radius:7px;font-size:12px}
 .item-context-menu button:not(:disabled):is(:hover,:focus-visible){background:var(--lb-pressed);outline-offset:-2px}
 .item-context-menu .danger{color:var(--lb-danger-text)}
+
+.note-prose-input{width:100%;min-height:10rem;padding:12px;border:1px solid var(--lb-hairline);border-radius:8px;background:var(--lb-layer);font:inherit;line-height:1.7;resize:vertical}
+.note-prose{min-width:0;max-width:74ch;line-height:1.7;overflow-wrap:anywhere}
+.note-prose-actions{display:flex;gap:16px;margin-top:16px}
+.notes-list>button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notes-list>button>svg{flex:none}

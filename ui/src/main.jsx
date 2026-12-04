@@ -3,6 +3,7 @@ import './tokens.css';
 import React, { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AssistantMarkdown } from './markdown.js';
+import { noteTitle } from './note-title.js';
 import { CanvasWorkspace } from './canvas-page.jsx';
 import { openStudyReport } from './study-report.js';
 import { ModelPicker } from './model-picker.jsx';
@@ -213,7 +214,7 @@ function App() {
     update(previous => ({ ...previous, notes: [...previous.notes, note] }));
     setNoteId(note.id); return note;
   }
-  function capture(content) { addNote(content.slice(0, 50), content); notify('노트에 저장했어요.'); }
+  function capture(content, question) { addNote(noteTitle(content, question), content); notify('노트에 저장했어요.'); }
   const context = { state, update, workspace, view, setView, notify, documents, refreshDocuments, config, openChat, createChat, branch, capture, addNote, noteId, setNoteId, setModal, setReader, showContextMenu, chatMenu, workspaceMenu };
   const workspaceChats = state.chats.filter(chat => chat.workspaceId === workspace.id);
   const activeChat = state.chats.find(chat => chat.id === state.activeChatId && chat.workspaceId === workspace.id);
@@ -391,7 +392,7 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
       {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
-        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content)}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
+        {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content, chat.messages.slice(0, chat.messages.indexOf(message)).findLast(item => item.role === 'user')?.content)}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
       {busy && <article className="message assistant"><AnswerProgress steps={searchOnly ? ['문서에서 찾고 있어요'] : progress} busy/>{streamText && <div className="markdown"><AssistantMarkdown>{streamText}</AssistantMarkdown></div>}</article>}
     </div>
@@ -417,48 +418,48 @@ function WorkspacePage() {
 
 function NotesPage() {
   const { state, update, workspace, noteId, setNoteId, addNote, createChat, showContextMenu } = useWorkspace();
-  const [focusedNode, setFocusedNode] = useState(null);
-  const notes = state.notes.filter(note => note.workspaceId === workspace.id);
+  const [editing, setEditing] = useState(false);
+  const notes = state.notes.filter(item => item.workspaceId === workspace.id);
   const note = notes.find(item => item.id === noteId) || notes[0];
-  useEffect(() => setFocusedNode(null), [note?.id]);
-  const modify = patch => update(previous => ({ ...previous, notes: previous.notes.map(item => item.id === note.id ? { ...item, ...patch } : item) }));
-  function addBullet(index) {
-    const node = { id: uid(), text: '', depth: note.nodes[index]?.depth || 0 };
-    const nodes = [...note.nodes]; nodes.splice(index + 1, 0, node); modify({ nodes });
-    setTimeout(() => document.getElementById(`node-${node.id}`)?.focus(), 0);
-  }
+  const body = note?.nodes.map(node => node.text).join('\n\n') || '';
+  useEffect(() => setEditing(false), [note?.id]);
+  const modify = patch => update(previous => ({ ...previous,
+    notes: previous.notes.map(item => item.id === note.id ? { ...item, ...patch } : item),
+  }));
   function removeNote(item) {
-    if (!window.confirm(`“${item.title}” 노트를 삭제할까요? 캔버스에 배치한 카드와 그 연결도 삭제돼요.`)) return;
+    if (!window.confirm(`“${item.title}” 노트를 삭제할까요? 캔버스 카드와 연결도 함께 삭제돼요.`)) return;
     update(previous => {
-      const removed = new Set(previous.cards.filter(card => card.noteId === item.id).map(card => card.id));
-      return {
-        ...previous,
-        notes: previous.notes.filter(entry => entry.id !== item.id),
-        cards: previous.cards.filter(card => !removed.has(card.id)),
-        edges: previous.edges.filter(edge => !removed.has(edge.from) && !removed.has(edge.to)),
-      };
+      const cards = new Set(previous.cards.filter(card => card.noteId === item.id).map(card => card.id));
+      return { ...previous, notes: previous.notes.filter(entry => entry.id !== item.id),
+        cards: previous.cards.filter(card => !cards.has(card.id)),
+        edges: previous.edges.filter(edge => !cards.has(edge.from) && !cards.has(edge.to)) };
     });
     if (noteId === item.id) setNoteId(null);
   }
-  let hiddenDepth = null;
-  const focusedIndex = focusedNode ? note?.nodes.findIndex(node => node.id === focusedNode) : -1;
-  let focusedEnd = note?.nodes.length;
-  if (focusedIndex >= 0) { const next = note.nodes.findIndex((node, index) => index > focusedIndex && node.depth <= note.nodes[focusedIndex].depth); if (next >= 0) focusedEnd = next; }
-  return <div className="notes-layout"><aside className="notes-list"><div className="list-heading"><h3>노트</h3><IconButton icon={Plus} label="새 노트" onClick={() => addNote()}/></div>{notes.map(item => <button key={item.id} className={item.id === note?.id ? 'active' : ''} onClick={() => setNoteId(item.id)} onContextMenu={event => showContextMenu(event, [
-    { label: '노트 열기', icon: NotebookPen, action: () => setNoteId(item.id) },
-    { label: '노트 내보내기', icon: Download, action: () => downloadJson(item, `${item.title}.json`) },
-    { label: '노트 삭제', icon: Trash2, danger: true, action: () => removeNote(item) },
-  ])}><NotebookPen size={16}/>{item.title}</button>)}</aside><div className="note-editor">{note ? <><div className="note-meta"><span>{note.date} · 서버에 저장됨</span><IconButton icon={Download} label="노트 내보내기" onClick={() => downloadJson(note, `${note.title}.json`)}/></div><input className="note-title" aria-label="노트 제목" value={note.title} onChange={event => modify({ title: event.target.value })}/>{focusedNode && <button className="text-button" onClick={() => setFocusedNode(null)}><ArrowLeft size={14}/>전체 노트로 돌아가기</button>}<div className="outline">{note.nodes.map((node, index) => {
-    if (focusedIndex >= 0 && (index < focusedIndex || index >= focusedEnd)) return null;
-    if (hiddenDepth !== null && node.depth > hiddenDepth) return null;
-    hiddenDepth = node.collapsed ? node.depth : null;
-    const hasChildren = note.nodes[index + 1]?.depth > node.depth;
-    return <div className="outline-node" key={node.id} style={{ marginLeft: `${Math.max(0, node.depth - (focusedIndex >= 0 ? note.nodes[focusedIndex].depth : 0)) * 26}px` }}><button className="bullet" title={hasChildren ? '접기·펼치기' : '이 항목만 보기'} onClick={() => hasChildren ? modify({ nodes: note.nodes.map(item => item.id === node.id ? { ...item, collapsed: !item.collapsed } : item) }) : setFocusedNode(node.id)}>{hasChildren ? (node.collapsed ? <ChevronRight size={14}/> : <ChevronDown size={14}/>) : '•'}</button><textarea id={`node-${node.id}`} aria-label={`노트 항목 ${index + 1}`} value={node.text} rows={Math.max(1, Math.ceil(node.text.length / 75))} placeholder="생각을 적어 보세요…" onChange={event => modify({ nodes: note.nodes.map(item => item.id === node.id ? { ...item, text: event.target.value } : item) })} onKeyDown={event => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); addBullet(index); }
-      if (event.key === 'Tab') { event.preventDefault(); modify({ nodes: note.nodes.map(item => item.id === node.id ? { ...item, depth: Math.max(0, Math.min((note.nodes[index - 1]?.depth ?? -1) + 1, item.depth + (event.shiftKey ? -1 : 1))) } : item) }); }
-      if (event.key === 'Backspace' && !node.text && note.nodes.length > 1) { event.preventDefault(); modify({ nodes: note.nodes.filter(item => item.id !== node.id) }); }
-    }}/><div className="node-actions"><IconButton icon={MessageSquare} label="이 항목을 AI에게 질문하기" onClick={() => createChat(`다음 아이디어를 함께 살펴봐 주세요: ${node.text}`)}/></div></div>;
-  })}</div><button className="text-button add-bullet" onClick={() => addBullet(note.nodes.length - 1)}><Plus size={16}/>항목 추가</button><div className="editor-help">Enter: 항목 추가 · Tab: 들여쓰기 · Shift + Tab: 내어쓰기</div><h4 className="section-title">노트에서 생각 이어가기</h4><button className="subtle-button" onClick={() => createChat(`다음 노트에 대해 함께 이야기해 주세요. 제목: "${note.title}"\n${note.nodes.map(node => node.text).join('\n')}`)}><MessageSquare size={16}/>이 노트로 대화 시작하기</button></> : <div className="empty-page"><NotebookPen size={32}/><h2>간직하고 싶은 생각을 적어 보세요.</h2><button className="primary-button" onClick={() => addNote()}>첫 노트 만들기</button></div>}</div></div>;
+  return <div className="notes-layout">
+    <aside className="notes-list">
+      <div className="list-heading"><h3>노트</h3><IconButton icon={Plus} label="새 노트" onClick={() => addNote()}/></div>
+      {notes.map(item => <button key={item.id} className={item.id === note?.id ? 'active' : ''}
+        onClick={() => setNoteId(item.id)} onContextMenu={event => showContextMenu(event, [
+          { label: '노트 내보내기', icon: Download, action: () => downloadJson(item, `${item.title}.json`) },
+          { label: '노트 삭제', icon: Trash2, danger: true, action: () => removeNote(item) },
+        ])}><NotebookPen size={16}/><span>{item.title || '제목 없는 노트'}</span></button>)}
+    </aside>
+    <div className="note-editor">{note ? <>
+      <div className="note-meta"><span>{note.date}</span><IconButton icon={Download} label="노트 내보내기"
+        onClick={() => downloadJson(note, `${note.title}.json`)}/></div>
+      <input className="note-title" aria-label="노트 제목" value={note.title}
+        onChange={event => modify({ title: event.target.value })}/>
+      {editing || !body ? <textarea className="note-prose-input" aria-label="노트 본문" value={body} rows={8}
+        placeholder="핵심만 간단히 적어 보세요."
+        onChange={event => modify({ nodes: [{ id: note.nodes[0]?.id || uid(), depth: 0, text: event.target.value }] })}/>
+        : <div className="markdown note-prose"><AssistantMarkdown>{body}</AssistantMarkdown></div>}
+      <div className="note-prose-actions">
+        {body && <button className="text-button" onClick={() => setEditing(!editing)}>{editing ? '미리보기' : '편집'}</button>}
+        {body && <button className="text-button" onClick={() => createChat(`다음 노트에 대해 함께 이야기해 주세요. 제목: "${note.title}"\n${body}`)}><MessageSquare size={15}/>이 노트로 질문</button>}
+      </div>
+    </> : <div className="empty-page"><NotebookPen size={32}/><h2>아직 노트가 없어요.</h2><button className="primary-button" onClick={() => addNote()}>첫 노트 만들기</button></div>}</div>
+  </div>;
 }
 
 function DocumentsPage() {
