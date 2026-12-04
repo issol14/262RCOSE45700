@@ -46,3 +46,17 @@ def _question_text(question, quote):
     if not quote:
         return question
     return f"{question}\n\n[대화 인용] 질문의 맥락이며 문서 근거로 쓰지 않는다.\n{generate._neutralize(quote)}"
+
+
+async def _draft(kind, question, passages, selection, standalone, doc_names, memory, model):
+    messages = [
+        {"role": "system", "content": _INFERENCE if kind == intent.INFERENCE else _FACTS},
+        {"role": "user", "content": generate.build_user(
+            question, passages, selection, standalone=standalone, doc_names=doc_names, memory=memory)},
+    ]
+    text, _, finish = await generate.chat(messages, model=model, temperature=0.1, max_tokens=2400)
+    if not text.strip() or generate.is_abstain(text) or finish == "length":
+        return None, []
+    text = generate.normalize_citations(text, len(passages))
+    citations = generate.parse_citations(text, passages)
+    return (text, citations) if citations else (None, [])
