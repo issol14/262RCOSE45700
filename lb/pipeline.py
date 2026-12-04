@@ -2,12 +2,13 @@
 import asyncio
 import time
 
-from . import config, generate, retrieve
+from . import config, document, generate, retrieve
 
 
 async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rewrite=False,
                  tau=None, model=None, temperature=0.7, seed=None, on_token=None, passages=None,
-                 history=None, doc_names=None, memory=None, on_step=None, region_image=None):
+                 history=None, doc_names=None, memory=None, on_step=None, region_image=None, standalone=None,
+                 chat_quote=None):
     """`doc_id` is one document (bench) or a list of a space's documents (app).
 
     With `history` (recent [(question, answer)] of the chat) a follow-up is first resolved
@@ -26,15 +27,21 @@ async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rew
 
     tau = config.ABSTAIN_TAU if tau is None else tau
     t0 = time.perf_counter()
-    standalone = None
     has_selection = bool(selection and (selection.get("text") or region_image))
     # A selection question ("이게 무슨 뜻이에요?") points at the selected text, not at the
     # previous turn; resolving it against the chat made it follow the last topic (11/15).
-    if history and not has_selection:
-        await step("context", "앞 대화에 이어서 질문 이해하기")
+    if standalone is None and history and not has_selection:
+        if not isinstance(doc_id, (list, tuple)):
+            await step("context", "앞 대화에 이어서 질문 이해하기")
         standalone = await generate.contextualize(history, question, model=model)
-        await step("context", "앞 대화에 이어서 질문 이해하기",
-                   f"“{standalone}”" if standalone and standalone != question else "그대로 검색", True)
+        if not isinstance(doc_id, (list, tuple)):
+            await step("context", "앞 대화에 이어서 질문 이해하기",
+                       f"“{standalone}”" if standalone and standalone != question else "그대로 검색", True)
+    if isinstance(doc_id, (list, tuple)) and not region_image:
+        return await document.answer(
+            list(doc_id), question, standalone=standalone, selection=selection, chat_quote=chat_quote,
+            doc_names=doc_names, memory=memory, model=model, mode=mode, tau=tau, passages=passages,
+            on_token=on_token, on_step=on_step)
     q = standalone or question
     rq = q
     if has_selection and selection.get("text"):

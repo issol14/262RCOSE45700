@@ -108,10 +108,10 @@ def test_cited_answer_carries_rects_and_a_margin_note(client, doc, llm):
     assert done["latencyS"] >= 0 and done["topScore"] > config.ABSTAIN_TAU
 
 
-def test_unsupported_question_is_held_back_without_a_generation_call(client, doc, llm):
+def test_unsupported_question_is_held_back_after_rechecking_the_document(client, doc, llm):
     _, done = chat(client, messages=user("화성의 대기압은 얼마인가요?"), documentIds=[doc["id"]], documentOnly=True)
     assert done["abstained"] and done["gate"] and done["content"] == chat_api.ABSTAIN_TEXT and done["sources"] == []
-    assert llm.calls == []
+    assert any("문서의 사실을 확인" in c["messages"][0]["content"] for c in llm.calls)
 
 
 def test_outside_the_documents_is_answered_and_marked_when_the_learner_allows_it(client, doc, llm):
@@ -131,7 +131,7 @@ def test_a_model_level_abstention_never_reaches_the_screen(client, doc, llm):
 def test_what_the_learner_still_finds_confusing_reaches_the_prompt(client, doc, llm):
     llm.reply = "TTFT는 첫 토큰까지 걸린 시간이다 [1]."
     chat(client, messages=user("TTFT가 무엇인가요?"), documentIds=[doc["id"]], context="아직 헷갈려하는 곳: 2쪽 TTFT가 왜 길어지나요")
-    assert "아직 헷갈려하는 곳" in json.dumps(llm.calls[0]["messages"], ensure_ascii=False)
+    assert "아직 헷갈려하는 곳" in json.dumps(llm.calls[1]["messages"], ensure_ascii=False)
 
 
 def test_chat_without_documents_uses_workspace_context(client, llm):
