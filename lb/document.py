@@ -60,3 +60,12 @@ async def _draft(kind, question, passages, selection, standalone, doc_names, mem
     text = generate.normalize_citations(text, len(passages))
     citations = generate.parse_citations(text, passages)
     return (text, citations) if citations else (None, [])
+
+
+async def _verified(question, text, citations, model):
+    cited = "\n\n".join(f"[{c['n']}] {c['text']}" for c in citations)
+    prompt = f"[질문]\n{question}\n\n[초안]\n{text}\n\n[인용 문단]\n{cited}"
+    value, _, finish = await generate.chat(
+        [{"role": "system", "content": _VERIFY}, {"role": "user", "content": prompt}],
+        model=model, temperature=0, max_tokens=100)
+    return finish != "length" and value.strip().upper() == "YES"
