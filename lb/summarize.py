@@ -113,12 +113,17 @@ async def summarize(doc_ids, question, doc_names=None, model=None):
     semaphore = asyncio.Semaphore(CONCURRENCY)
 
     async def ask(source, refs, system, max_tokens):
+        prompt = f"[자료]\n{source}\n\n[요청] {question}"
         async with semaphore:
-            text, _, finish = await generate.chat(
-                [{"role": "system", "content": system},
-                 {"role": "user", "content": f"[자료]\n{source}\n\n[요청] {question}"}],
-                model=model, temperature=0.1, max_tokens=max_tokens)
-        return None if finish == "length" else _validated(text, refs, len(passages))
+            for attempt in range(2 if system == SECTION_SYSTEM else 1):
+                text, _, finish = await generate.chat(
+                    [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                    model=model, temperature=0.1 if not attempt else 0, max_tokens=max_tokens)
+                result = None if finish == "length" else _validated(text, refs, len(passages))
+                if result:
+                    return result
+                prompt += "\n자료에서 확인한 요지만 간결하게 쓰고 각 요지에 실제 출처 번호를 붙인다."
+        return None
 
     drafts = await asyncio.gather(*(ask(source, refs, SECTION_SYSTEM, 1400 if len(sections) == 1 else 500)
                                     for source, refs in sections))

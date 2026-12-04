@@ -70,3 +70,12 @@ def test_failed_synthesis_returns_valid_section_summaries(llm, monkeypatch):
     result = asyncio.run(summarize.summarize(["doc"], "전체를 요약해줘"))
     assert not result["abstained"]
     assert {cite["page"] for cite in result["citations"]} == {1, 2}
+
+
+def test_plain_summary_request_retries_missing_citations(llm, monkeypatch):
+    _set_documents(monkeypatch, {"doc": ["첫 장의 목적", "마지막 장의 결론"]})
+    responses = iter(["요점입니다.", "목적 [1]과 결론 [2]을 정리합니다."])
+    llm.reply = lambda _: next(responses)
+    result = asyncio.run(summarize.summarize(["doc"], "문서 요약해줘"))
+    assert not result["abstained"]
+    assert [c["page"] for c in result["citations"]] == [1, 2]
