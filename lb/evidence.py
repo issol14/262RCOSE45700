@@ -46,3 +46,25 @@ def expand(passages):
             if len(candidates) >= limit:
                 break
     return list(candidates.values())
+
+
+async def recover(doc_ids, question, passages, mode="hybrid_rerank", model=None):
+    """Try a focused rewrite, then gather the original and nearby sources.
+
+    Rewriting affects discovery. The original question still defines what the
+    reranker should consider relevant, and the returned sources retain their
+    original chunk IDs and page coordinates.
+    """
+    if not doc_ids:
+        return []
+    query = (await generate.rewrite(question, model=model)).strip()
+    rewritten = []
+    if query and query != question.strip() and not generate.is_abstain(query):
+        if len(doc_ids) == 1:
+            doc_id = doc_ids[0]
+            results = await asyncio.to_thread(retrieve.retrieve, doc_id, query, mode, rerank_query=question)
+            rewritten = [{**source, "doc_id": doc_id} for source in results]
+        else:
+            rewritten = await asyncio.to_thread(retrieve.retrieve_many, doc_ids, query, rerank_query=question)
+    ranked = _merge(passages, rewritten, config.TOP_CONTEXT)
+    return await asyncio.to_thread(expand, ranked)
