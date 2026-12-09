@@ -1,4 +1,3 @@
-import { understandingLevels, workspaceConcepts } from './concepts.js';
 // the report opens in its own window, so it carries the colour tokens with it
 import tokens from './tokens.css?raw';
 
@@ -21,14 +20,13 @@ const reportStyles = `${tokens}
   .toolbar button { flex-shrink: 0; border: 0; padding: 9px 13px; border-radius: 7px; background: var(--lb-primary); color: var(--lb-on-fill); font: inherit; cursor: pointer; }
   .overview, .report-details { max-width: 1040px; margin: 20px auto; padding: 27px 35px; background: var(--lb-bg); border-radius: 12px; }
   .overview h1 { margin: 8px 0 5px; font-size: 25pt; }
-  .report-label, .report-counts, .concept-meta, .empty { color: var(--lb-text-sub); }
+  .report-label, .report-counts, .empty { color: var(--lb-text-sub); }
   .report-label { font-size: 10pt; font-weight: 600; }
   .board { width: 100%; height: min(60vw, 146mm); border: 1px solid var(--lb-hairline); border-radius: 9px; }
   .board text { font-family: inherit; }
   .contents { display: flex; flex-wrap: wrap; gap: 5px 15px; margin: 10px 0 0; }
-  .concept-group, .report-notes, .relations { margin: 0 0 22px; }
-  .concept-entry, .note-entry { margin: 0 0 14px; padding: 10px 0; border-top: 1px solid var(--lb-hairline); }
-  .concept-meta { font-size: 9pt; margin-bottom: 6px; }
+  .report-notes, .relations { margin: 0 0 22px; }
+  .note-entry { margin: 0 0 14px; padding: 10px 0; border-top: 1px solid var(--lb-hairline); }
   .note-body { white-space: pre-wrap; }
   li { padding-left: 3px; margin: 4px 0; }
   @media print {
@@ -38,8 +36,8 @@ const reportStyles = `${tokens}
     .overview { page: overview; }
     .report-details { break-before: page; }
     .board { height: 143mm; }
-    h2, h3, h4, .concept-meta { break-after: avoid; }
-    .concept-entry, .note-entry { orphans: 3; widows: 3; }
+    h2, h3, h4 { break-after: avoid; }
+    .note-entry { orphans: 3; widows: 3; }
     svg, .contents { break-inside: avoid; }
   }
   @media screen and (max-width: 640px) {
@@ -99,21 +97,8 @@ function renderBoard(cards, edges) {
   </svg>`;
 }
 
-function renderConcepts(concepts) {
-  const byCategory = Map.groupBy(concepts, concept => concept.category?.trim() || '미분류');
-  return [...byCategory.entries()].sort(([left], [right]) => left.localeCompare(right, 'ko')).map(([category, items]) => `<section class="concept-group">
-    <h3>${escapeHtml(category)}</h3>
-    ${items.map(concept => `<article class="concept-entry">
-      <h4>${escapeHtml(concept.name)}</h4>
-      <p class="concept-meta">${understandingLevels[concept.level - 1] ? `이해도 ${concept.level}/5 (${understandingLevels[concept.level - 1]})` : '이해도 기록 전'}${concept.locked ? '　자동 조정 잠금' : ''}</p>
-      ${concept.notes?.trim() ? `<p class="note-body">${escapeHtml(concept.notes)}</p>` : ''}
-    </article>`).join('')}
-  </section>`).join('');
-}
-
 export function buildStudyReport(state, workspace, date = new Date()) {
   const notes = state.notes.filter(note => note.workspaceId === workspace.id);
-  const concepts = workspaceConcepts(state, workspace.id);
   const noteIndex = new Map(notes.map((note, index) => [note.id, { note, number: index + 1 }]));
   const cards = state.cards.filter(card => card.workspaceId === workspace.id && noteIndex.has(card.noteId) && Number.isFinite(card.x) && Number.isFinite(card.y)).map(card => ({ ...card, ...noteIndex.get(card.noteId) }));
   const cardsById = new Map(cards.map(card => [card.id, card]));
@@ -128,13 +113,12 @@ export function buildStudyReport(state, workspace, date = new Date()) {
     <section class="overview">
       <p class="report-label">LearnBoost 학습 정리</p>
       <h1>${escapeHtml(workspace.name)}</h1>
-      <p class="report-counts">${escapeHtml(stamp)}　개념 ${concepts.length}개　노트 ${notes.length}개</p>
+      <p class="report-counts">${escapeHtml(stamp)}　노트 ${notes.length}개</p>
       <h2>캔버스 개념도</h2>
       ${renderBoard(cards, edges)}
-      <nav class="contents" aria-label="학습 정리 목차"><a href="#study-concepts">개념별 상세 내용</a>${edges.length ? '<a href="#study-relations">캔버스 연결 목록</a>' : ''}<a href="#study-notes">작업 공간 노트</a></nav>
+      <nav class="contents" aria-label="학습 정리 목차">${edges.length ? '<a href="#study-relations">캔버스 연결 목록</a>' : ''}<a href="#study-notes">작업 공간 노트</a></nav>
     </section>
     <main class="report-details">
-      <section id="study-concepts"><h2>개념별 상세 내용</h2>${renderConcepts(concepts) || '<p class="empty">정리한 개념이 없습니다.</p>'}</section>
       ${edges.length ? `<section class="relations" id="study-relations"><h2>캔버스 연결 목록</h2><ul>${edges.map(edge => `<li>${noteLink(edge.from)} → ${noteLink(edge.to)}${edge.label ? ` (${escapeHtml(edge.label)})` : ''}</li>`).join('')}</ul></section>` : ''}
       <section class="report-notes" id="study-notes"><h2>작업 공간 노트</h2>${notes.length ? notes.map((note, index) => `<article class="note-entry" id="study-note-${index + 1}">
         <h3>${index + 1}. ${escapeHtml(note.title || '제목 없는 노트')}</h3>

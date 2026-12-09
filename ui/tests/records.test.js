@@ -41,3 +41,16 @@ test('notes still marked confusing become context, understood ones do not', () =
   assert.equal(confusedNotes(chats), '아직 헷갈려하는 곳: 2쪽 TTFT가 왜 길어지나요');
   assert.equal(confusedNotes([{ messages: [] }]), '');
 });
+
+test('folder assignment persists with its workspace and note records', () => {
+  const before = state();
+  const folder = { id: 'folder-a', title: '논문' };
+  const note = { id: 'n1', workspaceId: 'w1', folderId: folder.id, title: '실험 한계',
+    nodes: [{ id: 'b1', depth: 0, text: '한 기관의 데이터만 사용했다.' }] };
+  const after = { ...before, workspaces: [{ ...before.workspaces[0], noteFolders: [folder] }], notes: [note] };
+  const { upserts } = changes(snapshot(before), after);
+  assert.deepEqual(upserts.map(({ kind }) => kind), ['workspaces', 'notes']);
+  const restored = adopt(before, after);
+  assert.deepEqual(restored.workspaces[0].noteFolders, [folder]);
+  assert.equal(restored.notes[0].folderId, folder.id);
+});

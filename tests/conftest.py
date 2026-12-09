@@ -49,6 +49,7 @@ class FakeLLM:
     def __init__(self):
         self.calls = []
         self.reply = "미확인"
+        self.finish_reason = "stop"
 
     async def chat(self, messages, model=None, temperature=0.7, top_p=0.8, max_tokens=700, seed=None, on_token=None):
         self.calls.append({"messages": messages, "model": model})
@@ -56,7 +57,7 @@ class FakeLLM:
         if on_token:
             for piece in (text[: len(text) // 2], text[len(text) // 2:]):
                 await on_token(piece)
-        return text, 0.01, 0.02
+        return text, 0.01, self.finish_reason
 
 
 # Indexing runs on a background thread that outlives a test's monkeypatch, so the two

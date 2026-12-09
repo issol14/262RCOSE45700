@@ -108,10 +108,10 @@ def test_cited_answer_carries_rects_and_a_margin_note(client, doc, llm):
     assert done["latencyS"] >= 0 and done["topScore"] > config.ABSTAIN_TAU
 
 
-def test_unsupported_question_is_held_back_without_a_generation_call(client, doc, llm):
+def test_unsupported_question_is_held_back_after_rechecking_the_document(client, doc, llm):
     _, done = chat(client, messages=user("화성의 대기압은 얼마인가요?"), documentIds=[doc["id"]], documentOnly=True)
     assert done["abstained"] and done["gate"] and done["content"] == chat_api.ABSTAIN_TEXT and done["sources"] == []
-    assert llm.calls == []
+    assert any("문서의 사실을 확인" in c["messages"][0]["content"] for c in llm.calls)
 
 
 def test_outside_the_documents_is_answered_and_marked_when_the_learner_allows_it(client, doc, llm):
@@ -131,16 +131,15 @@ def test_a_model_level_abstention_never_reaches_the_screen(client, doc, llm):
 def test_what_the_learner_still_finds_confusing_reaches_the_prompt(client, doc, llm):
     llm.reply = "TTFT는 첫 토큰까지 걸린 시간이다 [1]."
     chat(client, messages=user("TTFT가 무엇인가요?"), documentIds=[doc["id"]], context="아직 헷갈려하는 곳: 2쪽 TTFT가 왜 길어지나요")
-    assert "아직 헷갈려하는 곳" in json.dumps(llm.calls[0]["messages"], ensure_ascii=False)
+    assert "아직 헷갈려하는 곳" in json.dumps(llm.calls[1]["messages"], ensure_ascii=False)
 
 
-def test_chat_without_documents_is_plain_conversation_with_the_learner_profile(client, llm):
+def test_chat_without_documents_uses_workspace_context(client, llm):
     llm.reply = "안녕하세요."
-    profile = [{"id": "c1", "name": "리랭킹", "category": "검색", "level": 4, "locked": False}]
-    _, done = chat(client, messages=user("안녕"), learningProfile=profile, context="시험 대비")
+    _, done = chat(client, messages=user("안녕"), context="시험 대비")
     assert done["content"] == "안녕하세요." and done["sources"] == []
     system = llm.calls[0]["messages"][0]["content"]
-    assert "리랭킹" in system and "No source documents" in system
+    assert "No source documents" in system
     assert "시험 대비" in llm.calls[0]["messages"][1]["content"]
 
 
@@ -164,7 +163,6 @@ def test_search_only_returns_passages_and_calls_no_generator(client, doc, llm):
 
 def test_malformed_chat_is_refused(client):
     assert client.post("/api/chat", json={"messages": []}).status_code == 400
-    assert client.post("/api/chat", json={"messages": user("q"), "learningProfile": [{"id": 1}]}).status_code == 400
     assert client.post("/api/chat", json={"messages": user("q"), "workspaceId": 3}).status_code == 400
     _, last = chat(client, messages=user("q"), documentIds=["missing"])
     assert last["type"] == "error"
@@ -185,21 +183,6 @@ def test_annotated_pdf_places_notes_by_rects_then_excerpt_then_corner(client, do
     stroke = lambda page: next(a for a in pdf[page].annots() if a.type[1] == "Highlight").colors["stroke"]
     assert stroke(1)[2] > 0.8 and stroke(0)[2] < 0.6
     assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": []}).status_code == 400
-
-
-def test_concept_suggestions_keep_only_what_the_screens_may_apply(client, llm):
-    profile = [{"id": "a", "name": "리랭킹", "category": "검색", "level": 3, "locked": False},
-               {"id": "b", "name": "TTFT", "category": "성능", "level": 3, "locked": True}]
-    llm.reply = "```json\n" + json.dumps({
-        "additions": [{"name": "크로스 인코더", "category": "검색", "notes": "질문과 문단을 함께 읽는다"}, {"name": ""}],
-        "updates": [{"id": "a", "level": 4}, {"id": "b", "level": 4}, {"id": "a", "level": 1}, {"id": "zz", "level": 2}],
-    }, ensure_ascii=False) + "\n```"
-    r = client.post("/api/concepts/suggest", json={"learningProfile": profile, "question": "리랭킹은 이렇게 동작해요", "answer": "맞아요"})
-    assert r.json() == {"additions": [{"name": "크로스 인코더", "category": "검색", "notes": "질문과 문단을 함께 읽는다"}],
-                        "updates": [{"id": "a", "level": 4}]}
-    llm.reply = "JSON이 아님"
-    assert client.post("/api/concepts/suggest", json={"learningProfile": [], "question": "q", "answer": "a"}).json() == {"additions": [], "updates": []}
-    assert client.post("/api/concepts/suggest", json={"question": ""}).status_code == 400
 
 
 def test_delete_removes_the_document_and_its_index(client, tmp_path):
@@ -255,3 +238,23 @@ def test_malformed_records_are_refused_whole(client):
         assert save(client, [good, bad]).status_code == 400
     assert client.post("/api/records", json={"upserts": "all"}).status_code == 400
     assert client.get("/api/records").json() == before
+
+
+def test_document_summary_cites_multiple_pages_without_exposing_the_route(client, doc, llm):
+    from lb import intent, summarize
+
+    def reply(messages):
+        system = messages[0]["content"]
+        if system == intent.SYSTEM:
+            return "summary"
+        if system == summarize.SECTION_SYSTEM:
+            prompt = messages[-1]["content"]
+            assert all(f"PDF {p}쪽" in prompt for p in (1, 2, 3))
+            return "검색 순위를 조정하고 [1], 응답 시간 [2]과 배치 크기 [3]를 살펴봅니다."
+        return "검색과 응답 시간의 관계"
+
+    llm.reply = reply
+    events, done = chat(client, messages=user("문서내용을 요약해줘"), documentIds=[doc["id"]], documentOnly=True)
+    assert not done.get("abstained") and {source["page"] for source in done["sources"]} == {1, 2, 3}
+    assert [event["content"] for event in events if event["type"] == "delta"] == [done["content"]]
+    assert all(event["message"] != "summary" for event in events if event["type"] == "progress")

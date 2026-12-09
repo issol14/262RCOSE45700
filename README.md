@@ -14,7 +14,7 @@
 | S4 | 인용한 자리에 짧은 필기, 헷갈려요 / 이해했어요 표시 |
 | S5 | 표 · 그림 영역을 끌어서 질문(비전 모델) |
 | S8 | 필기를 넣은 PDF 내려받기 |
-| 그 밖에 | 작업 공간, 이어진 대화, 노트, 일지, 할 일, 캔버스, 개념 정리(이해도), 기억, 답변 모델 고르기 |
+| 그 밖에 | 작업 공간, 이어진 대화, 노트, 캔버스, 개념 정리(이해도), 기억, 답변 모델 고르기 |
 
 ## 켜기
 
@@ -48,7 +48,7 @@ tests/     서버 테스트 (엔드포인트 없이)
 | Gate | 재정렬 최고 점수 < τ(0.01)면 생성 없이 보류 | `lb/pipeline.py` |
 | Generate | 질문 유형별 설명 틀 + [n] 인용 | `lb/generate.py` |
 | Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로 | `lb/generate.py` |
-| Store | SQLite. 작업 공간별 문서, 그리고 기록(대화 · 필기 · 노트 · 할 일 · 캔버스 · 기억 · 개념) | `lb/store.py` |
+| Store | SQLite. 작업 공간별 문서, 그리고 기록(대화 · 필기 · 노트 · 캔버스 · 기억 · 개념) | `lb/store.py` |
 
 ### API
 
@@ -59,7 +59,6 @@ tests/     서버 테스트 (엔드포인트 없이)
 | `GET /api/documents/{id}/file` · `/text` · `DELETE` · `POST …/index` | 원본 · 텍스트 · 삭제 · 다시 색인 |
 | `POST /api/documents/{id}/annotated-file` | 필기를 넣은 PDF |
 | `POST /api/chat` | 한 번의 질문(ndjson 스트림: progress · delta · done) |
-| `POST /api/concepts/suggest` | 답 뒤의 개념 · 이해도 제안 |
 | `GET /api/records` · `POST /api/records` | 기록 불러오기 · 바뀐 것만 저장 |
 
 기록은 서버에 있다. 화면은 처음에 한 번 불러오고, 바뀐 항목만 보낸다. 그래서 다른 브라우저에서 열어도 같은 대화와 필기가 보인다.

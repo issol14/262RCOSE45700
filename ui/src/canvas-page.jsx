@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Download, GitBranch, GripVertical, Network, NotebookPen, Plus, Search, X } from 'lucide-react';
-import { dayKey, uid } from './store.js';
+import { uid } from './store.js';
 import { openStudyReport } from './study-report.js';
 import './canvas-page.css';
 
@@ -55,18 +55,6 @@ function CanvasNotePicker({ Dialog, notes, cardCounts, onClose, onSelect }) {
   </Dialog>;
 }
 
-function NewCanvasNote({ Dialog, onClose, onCreate }) {
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  return <Dialog title="캔버스에서 새 노트" onClose={onClose}>
-    <form onSubmit={event => { event.preventDefault(); if (title.trim()) onCreate(title.trim(), body.trim()); }}>
-      <label className="form-label">제목<input autoFocus required maxLength={180} value={title} onChange={event => setTitle(event.target.value)} placeholder="노트 제목"/></label>
-      <label className="form-label">내용<textarea rows={4} value={body} onChange={event => setBody(event.target.value)} placeholder="떠오른 생각을 적어 보세요"/></label>
-      <div className="modal-footer"><button className="primary-button" disabled={!title.trim()}>만들고 배치하기</button></div>
-    </form>
-  </Dialog>;
-}
-
 function CanvasContextMenu({ menu, onClose, onCreate, onPick, onOpenNote, onDuplicate }) {
   const ref = useRef(null);
   useEffect(() => {
@@ -103,9 +91,9 @@ function CanvasContextMenu({ menu, onClose, onCreate, onPick, onOpenNote, onDupl
   </div>;
 }
 
-export function CanvasWorkspace({ state, update, workspace, onOpenNote, notify, Dialog, IconButton }) {
+export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpenNote, notify, Dialog, IconButton }) {
   const [linkFrom, setLinkFrom] = useState(null);
-  const [dialog, setDialog] = useState(null);
+  const [pickPosition, setPickPosition] = useState(null);
   const [menu, setMenu] = useState(null);
   const [highlight, setHighlight] = useState(null);
   const drag = useRef(null);
@@ -126,27 +114,28 @@ export function CanvasWorkspace({ state, update, workspace, onOpenNote, notify, 
     return { x: scrollLeft + 30, y: scrollTop + 30 };
   }
 
-  function openDialog(kind, position = positionOnScreen()) {
+  function openPicker(position = positionOnScreen()) {
     setMenu(null);
-    setDialog({ kind, position });
+    setPickPosition(position);
   }
 
-  function placeNote(note, position, create = false) {
+  function placeNote(note, position) {
     const cardId = uid();
     update(previous => {
       const existing = previous.cards.filter(card => card.workspaceId === workspace.id);
-      if (!create && !previous.notes.some(item => item.id === note.id && item.workspaceId === workspace.id)) return previous;
+      if (!previous.notes.some(item => item.id === note.id && item.workspaceId === workspace.id)) return previous;
       const card = { id: cardId, workspaceId: workspace.id, noteId: note.id, ...nextCardPosition(existing, position) };
-      return { ...previous, notes: create ? [...previous.notes, note] : previous.notes, cards: [...previous.cards, card] };
+      return { ...previous, cards: [...previous.cards, card] };
     });
-    setDialog(null);
+    setPickPosition(null);
     setMenu(null);
     setHighlight(cardId);
   }
 
-  function makeNote(title, text) {
-    const note = { id: uid(), workspaceId: workspace.id, title, date: dayKey(), nodes: [{ id: uid(), text, depth: 0 }] };
-    placeNote(note, dialog.position, true);
+  function makeNote(position = positionOnScreen()) {
+    const note = onCreateNote();
+    placeNote(note, position);
+    onOpenNote(note);
   }
 
   function showMenu(event) {
@@ -192,8 +181,8 @@ export function CanvasWorkspace({ state, update, workspace, onOpenNote, notify, 
   return <div className="canvas-page">
     <div className="canvas-toolbar">
       <div className="canvas-toolbar-title"><h2>캔버스</h2><span>빈 곳을 우클릭하면 그 자리에 노트를 놓을 수 있어요.</span></div>
-      <button className="subtle-button" onClick={() => openDialog('new')}><NotebookPen size={16}/>새 노트</button>
-      <button className="subtle-button" onClick={() => openDialog('pick')}><Plus size={16}/>노트 추가</button>
+      <button className="subtle-button" onClick={() => makeNote()}><NotebookPen size={16}/>새 노트</button>
+      <button className="subtle-button" onClick={() => openPicker()}><Plus size={16}/>노트 추가</button>
       <button className="subtle-button" onClick={() => openStudyReport(state, workspace, notify)}><Download size={16}/>학습 PDF</button>
     </div>
     {linkFrom && <div className="canvas-hint">다른 카드의 ‘연결’을 눌러 주세요.<button onClick={() => setLinkFrom(null)}>취소</button></div>}
@@ -231,8 +220,7 @@ export function CanvasWorkspace({ state, update, workspace, onOpenNote, notify, 
       </div>
     </div>
     <div className="canvas-footer"><Network size={15}/>카드 {cards.length}개 <span>연결 이름을 누르면 수정할 수 있어요.</span></div>
-    {menu && <CanvasContextMenu menu={menu} onClose={() => setMenu(null)} onCreate={() => openDialog('new', menu.position)} onPick={() => openDialog('pick', menu.position)} onDuplicate={() => placeNote(menu.note, menu.position)} onOpenNote={() => { setMenu(null); onOpenNote(menu.note); }}/>}
-    {dialog?.kind === 'pick' && <CanvasNotePicker Dialog={Dialog} notes={notes} cardCounts={cardCounts} onClose={() => setDialog(null)} onSelect={note => placeNote(note, dialog.position)}/>}
-    {dialog?.kind === 'new' && <NewCanvasNote Dialog={Dialog} onClose={() => setDialog(null)} onCreate={makeNote}/>}
+    {menu && <CanvasContextMenu menu={menu} onClose={() => setMenu(null)} onCreate={() => makeNote(menu.position)} onPick={() => openPicker(menu.position)} onDuplicate={() => placeNote(menu.note, menu.position)} onOpenNote={() => { setMenu(null); onOpenNote(menu.note); }}/>}
+    {pickPosition && <CanvasNotePicker Dialog={Dialog} notes={notes} cardCounts={cardCounts} onClose={() => setPickPosition(null)} onSelect={note => placeNote(note, pickPosition)}/>}
   </div>;
 }
