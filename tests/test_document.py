@@ -1,6 +1,31 @@
 import asyncio
 
+import pytest
+
 from lb import document, generate, intent, pipeline, summarize
+
+
+@pytest.mark.parametrize("value, finish, expected", [
+    ('{"supported": true, "reason": "인용에 문제 조건이 있다."}', "stop", True),
+    ('```json\n{"supported": true, "reason": "인용에 문제 조건이 있다."}\n```', "stop", True),
+    (" YES\n", "stop", True),
+    ('{"supported": false, "reason": "인용에 문제 조건이 없다."}', "stop", False),
+    ('{"supported": "true", "reason": "인용에 문제 조건이 있다."}', "stop", False),
+    ('{"supported": true, "reason": "  "}', "stop", False),
+    ('{"supported": true}', "stop", False),
+    ('{"supported": true, "supported": false, "reason": "판정이 두 개다."}', "stop", False),
+    ('{"supported": true, "reason": "이유", "verdict": "NO"}', "stop", False),
+    ('{"supported": true, "reason": "이유"', "stop", False),
+    ('{"supported": true, "reason": "이유"} NO', "stop", False),
+    ('설명\n```json\n{"supported": true, "reason": "이유"}\n```', "stop", False),
+    ("YES, but unsupported", "stop", False),
+    ('{"supported": true, "reason": "이유"}', "length", False),
+    ('{"supported": true, "reason": "이유"}', "content_filter", False),
+    ('{"supported": true, "reason": "이유"}', None, False),
+    ('{"supported": true, "reason": "이유"}', "unknown", False),
+])
+def test_verifier_accepts_only_a_complete_supported_verdict(value, finish, expected):
+    assert document._supports_answer(value, finish) is expected
 
 
 def _passage(score=0.5):
@@ -34,7 +59,7 @@ def test_inference_uses_premises_even_for_a_question_with_no_calculation_keyword
         if system == intent.SYSTEM:
             return "inference"
         if system == document._VERIFY:
-            return "YES"
+            return '{"supported": true, "reason": "인용에 수량과 상자 개수가 있다."}'
         assert system == document._INFERENCE
         return "한 상자에 8개씩 6상자 [1]라서 총 48개예요."
 
@@ -75,7 +100,11 @@ def test_recovered_draft_is_not_exposed_when_citation_is_unrelated(monkeypatch, 
 
     def reply(messages):
         system = messages[0]["content"]
-        return {intent.SYSTEM: "facts", document._VERIFY: "NO"}.get(system, "화성의 압력은 600 Pa [1].")
+        if system == intent.SYSTEM:
+            return "facts"
+        if system == document._VERIFY:
+            return '{"supported": false, "reason": "인용은 화성의 압력을 다루지 않는다."}'
+        return "화성의 압력은 600 Pa [1]."
 
     llm.reply = reply
     emitted = []
