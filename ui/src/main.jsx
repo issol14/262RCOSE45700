@@ -3,8 +3,7 @@ import './tokens.css';
 import React, { useState, useEffect, useRef, createContext, useContext } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AssistantMarkdown } from './markdown.js';
-import { NoteSources } from './note-sources.jsx';
-import { noteSourceLocation, noteSourceSlots } from './note-sources.js';
+import { NotesPage } from './notes-page.jsx';
 import { captureNoteSources } from './note-sources.js';
 import { noteTitle } from './note-title.js';
 import { CanvasWorkspace } from './canvas-page.jsx';
@@ -419,121 +418,12 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
 }
 
 function WorkspacePage() {
-  const { state, workspace, view, setView, createChat, openChat, addNote, setNoteId, setModal, chatMenu } = useWorkspace();
-  if (view === 'Notes') return <NotesPage/>;
+  const context = useWorkspace();
+  const { state, workspace, view, setView, createChat, openChat, addNote, setNoteId, setModal, chatMenu } = context;
+  if (view === 'Notes') return <NotesPage key={workspace.id} {...context} Dialog={Modal} IconButton={IconButton}/>;
   if (view === 'Documents') return <DocumentsPage/>;
   if (view === 'Canvas') return <CanvasPage/>;
   return <div className="page workspace-home"><div className="page-eyebrow"><Folder size={17}/>내 작업 공간</div><div className="page-title"><h1>{workspace.name}</h1><IconButton icon={Settings} label="작업 공간 설정" onClick={() => setModal('workspace-settings')}/></div><p className="page-subtitle">질문을 모으고, 생각을 연결하고, 나만의 지식을 쌓는 공간이에요.</p><div className="quick-actions"><button onClick={() => createChat()}><MessageSquare size={22}/><strong>대화 시작하기</strong><span>새로운 질문으로 시작해요</span></button><button onClick={() => { addNote(); setView('Notes'); }}><NotebookPen size={22}/><strong>노트 쓰기</strong><span>떠오른 생각을 기록해요</span></button><button onClick={() => setView('Documents')}><FileText size={22}/><strong>문서 읽기</strong><span>자료를 모아 함께 살펴봐요</span></button></div><h3 className="section-title">최근 대화</h3>{state.chats.filter(chat => chat.workspaceId === workspace.id).toReversed().map(chat => <button key={chat.id} className="list-row" onContextMenu={event => chatMenu(event, chat)} onClick={() => openChat(chat.id)}>{chat.parentId ? <GitBranch size={19}/> : <MessageSquare size={19}/>}<span>{chat.title}</span><small>{chat.date}</small><ChevronRight size={16}/></button>)}<h3 className="section-title">내 노트</h3><div className="note-grid">{state.notes.filter(note => note.workspaceId === workspace.id).map(note => <button key={note.id} className="note-card" onClick={() => { setNoteId(note.id); setView('Notes'); }}><NotebookPen size={19}/><h3>{note.title}</h3><p>{note.nodes[0]?.text}</p><small>{note.date}</small></button>)}</div></div>;
-}
-
-function NotesPage() {
-  const { state, update, workspace, noteId, setNoteId, addNote, createChat, showContextMenu, documents, setReader } = useWorkspace();
-  const [editing, setEditing] = useState(false);
-  const [filter, setFilter] = useState('all');
-  const [query, setQuery] = useState('');
-  const [folderDraft, setFolderDraft] = useState(null);
-  const folders = workspace.noteFolders || [];
-  const folder = folders.find(item => item.id === filter);
-  const notes = state.notes.filter(item => item.workspaceId === workspace.id);
-  const search = query.trim().normalize('NFKC').toLocaleLowerCase();
-  const visible = notes.filter(item => {
-    const location = folders.some(entry => entry.id === item.folderId) ? item.folderId : '';
-    return (filter === 'all' || location === (folder?.id || ''))
-      && [item.title, ...item.nodes.map(node => node.text)].some(value => value.normalize('NFKC').toLocaleLowerCase().includes(search));
-  });
-  const note = visible.find(item => item.id === noteId) || visible[0];
-  const body = note?.nodes.map(node => node.text).join('\n\n') || '';
-  const availableSources = note?.sources?.filter(source => documents.some(doc => doc.id === source.documentId));
-  useEffect(() => setEditing(false), [note?.id]);
-  const modify = patch => update(previous => ({ ...previous,
-    notes: previous.notes.map(item => item.id === note.id ? { ...item, ...patch } : item),
-  }));
-  function newNote() {
-    const item = addNote();
-    if (folder) {
-      update(previous => ({ ...previous, notes: previous.notes.map(entry => entry.id === item.id
-        ? { ...entry, folderId: folder.id } : entry) }));
-    }
-    setQuery('');
-  }
-  function createFolder(event) {
-    event.preventDefault();
-    const title = folderDraft.trim();
-    if (!title || folders.some(item => item.title === title)) return;
-    const item = { id: uid(), title };
-    update(previous => ({ ...previous, workspaces: previous.workspaces.map(entry => entry.id === workspace.id
-      ? { ...entry, noteFolders: [...(entry.noteFolders || []), item] } : entry) }));
-    setFolderDraft(null);
-    setFilter(item.id);
-    setQuery('');
-  }
-  function removeFolder() {
-    update(previous => ({ ...previous,
-      workspaces: previous.workspaces.map(entry => entry.id === workspace.id
-        ? { ...entry, noteFolders: (entry.noteFolders || []).filter(item => item.id !== folder.id) } : entry),
-      notes: previous.notes.map(item => item.workspaceId === workspace.id && item.folderId === folder.id
-        ? { ...item, folderId: undefined } : item),
-    }));
-    setFilter('all');
-  }
-  function moveNote(folderId) {
-    modify({ folderId: folderId || undefined });
-    if (filter !== 'all') setFilter(folderId);
-    setNoteId(note.id);
-  }
-  function removeNote(item) {
-    if (!window.confirm(`“${item.title}” 노트를 삭제할까요? 캔버스 카드와 연결도 함께 삭제돼요.`)) return;
-    update(previous => {
-      const cards = new Set(previous.cards.filter(card => card.noteId === item.id).map(card => card.id));
-      return { ...previous, notes: previous.notes.filter(entry => entry.id !== item.id),
-        cards: previous.cards.filter(card => !cards.has(card.id)),
-        edges: previous.edges.filter(edge => !cards.has(edge.from) && !cards.has(edge.to)) };
-    });
-    if (noteId === item.id) setNoteId(null);
-  }
-  return <div className="notes-layout">
-    <aside className="notes-list">
-      <div className="list-heading"><h3>노트</h3><IconButton icon={Plus} label="새 노트" onClick={newNote}/></div>
-      <label className="note-search"><Search size={14}/><input aria-label="노트 검색" placeholder="노트 검색" value={query} onChange={event => setQuery(event.target.value)}/></label>
-      <div className="note-folders" aria-label="노트 폴더">
-        <button type="button" aria-pressed={filter === 'all'} onClick={() => setFilter('all')}>전체 노트</button>
-        <button type="button" aria-pressed={filter === ''} onClick={() => setFilter('')}>미분류</button>
-        {folders.map(item => <button type="button" key={item.id} aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}><Folder size={14}/><span>{item.title}</span></button>)}
-      </div>
-      <div className="note-folder-actions">
-        <button className="text-button" onClick={() => setFolderDraft('')}><Plus size={14}/>새 폴더</button>
-        {folder && <IconButton icon={Trash2} label="폴더 삭제 (노트는 미분류로 이동)" onClick={removeFolder}/>}
-      </div>
-      {folderDraft !== null && <form className="note-folder-form" onSubmit={createFolder}>
-        <input autoFocus aria-label="폴더 이름" maxLength={50} placeholder="폴더 이름" value={folderDraft} onChange={event => setFolderDraft(event.target.value)}/>
-        <button className="text-button" disabled={!folderDraft.trim() || folders.some(item => item.title === folderDraft.trim())}>추가</button>
-        <IconButton type="button" icon={X} label="폴더 만들기 취소" onClick={() => setFolderDraft(null)}/>
-      </form>}
-      {visible.map(item => <button key={item.id} className={item.id === note?.id ? 'active' : ''}
-        onClick={() => setNoteId(item.id)} onContextMenu={event => showContextMenu(event, [
-          { label: '노트 내보내기', icon: Download, action: () => downloadJson(item, `${item.title}.json`) },
-          { label: '노트 삭제', icon: Trash2, danger: true, action: () => removeNote(item) },
-        ])}><NotebookPen size={16}/><span>{item.title || '제목 없는 노트'}</span></button>)}
-    </aside>
-    <div className="note-editor">{note ? <>
-      <div className="note-meta"><span>{note.date}</span><label className="note-folder-picker">폴더 <select aria-label="노트 폴더" value={folders.some(item => item.id === note.folderId) ? note.folderId : ''} onChange={event => moveNote(event.target.value)}>
-        <option value="">미분류</option>
-        {folders.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
-      </select></label><IconButton icon={Download} label="노트 내보내기"
-        onClick={() => downloadJson(note, `${note.title}.json`)}/></div>
-      <input className="note-title" aria-label="노트 제목" value={note.title}
-        onChange={event => modify({ title: event.target.value })}/>
-      {editing || !body ? <textarea className="note-prose-input" aria-label="노트 본문" value={body} rows={8}
-        placeholder="핵심만 간단히 적어 보세요."
-        onChange={event => modify({ nodes: [{ id: note.nodes[0]?.id || uid(), depth: 0, text: event.target.value }] })}/>
-        : <div className="markdown note-prose"><AssistantMarkdown sources={noteSourceSlots(availableSources)} onSource={source => setReader({ ...noteSourceLocation(source), jump: uid() })}>{body}</AssistantMarkdown></div>}
-      <NoteSources sources={note.sources} documents={documents} onOpen={setReader}/>
-      <div className="note-prose-actions">
-        {body && <button className="text-button" onClick={() => setEditing(!editing)}>{editing ? '미리보기' : '편집'}</button>}
-        {body && <button className="text-button" onClick={() => createChat(`다음 노트에 대해 함께 이야기해 주세요. 제목: "${note.title}"\n${body}`)}><MessageSquare size={15}/>이 노트로 질문</button>}
-      </div>
-    </> : <div className="empty-page"><NotebookPen size={32}/><h2>{search ? '검색한 노트가 없어요.' : '이곳에 노트가 없어요.'}</h2><button className="primary-button" onClick={newNote}>새 노트 만들기</button></div>}</div>
-  </div>;
 }
 
 function DocumentsPage() {

@@ -155,6 +155,34 @@ try {
   if (await emptyChat.getByRole('button').count()) throw new Error('a new chat should not show suggested questions');
   await second.getByRole('textbox', { name: '무엇이든 물어보세요' }).waitFor();
 
+  await second.locator('.sidebar nav').getByRole('button', { name: '노트', exact: true }).click();
+  const notePage = second.getByRole('main');
+  const folderPath = notePage.getByRole('navigation', { name: '폴더 경로' });
+  async function createAndOpenFolder(name) {
+    await notePage.getByRole('button', { name: '새 폴더', exact: true }).click();
+    const folderDialog = second.getByRole('dialog', { name: '새 폴더' });
+    await folderDialog.getByRole('textbox', { name: '폴더 이름' }).fill(name);
+    await folderDialog.getByRole('button', { name: '폴더 만들기' }).click();
+    await notePage.getByRole('button', { name: `폴더 열기: ${name}`, exact: true }).click();
+  }
+  await createAndOpenFolder('수업 자료');
+  await createAndOpenFolder('1주차');
+  await folderPath.getByRole('button', { name: '수업 자료', exact: true }).waitFor();
+  await folderPath.getByText('1주차', { exact: true }).waitFor();
+  await notePage.getByRole('button', { name: '새 노트', exact: true }).click();
+  await notePage.getByRole('textbox', { name: '노트 제목' }).fill('1주차 정리');
+  await notePage.getByRole('button', { name: '노트 목록으로' }).click();
+  const nestedNote = notePage.getByRole('button', { name: '노트 열기: 1주차 정리', exact: true });
+  await nestedNote.click({ button: 'right' });
+  await second.getByRole('menuitem', { name: '폴더로 옮기기' }).click();
+  const moveDialog = second.getByRole('dialog', { name: '폴더로 옮기기' });
+  await moveDialog.getByRole('combobox', { name: '옮길 폴더' }).selectOption({ label: '노트 최상위' });
+  await moveDialog.getByRole('button', { name: '이동', exact: true }).click();
+  await nestedNote.waitFor({ state: 'hidden' });
+  await folderPath.getByRole('button', { name: '노트', exact: true }).click();
+  await nestedNote.waitFor();
+  step('nested note folders open and a note can be moved to the top level');
+
   await second.locator('.sidebar nav .nav-item', { hasText: '문서' }).first().click();
   await second.locator('.upload-area').waitFor();
   await second.waitForTimeout(800);
