@@ -396,7 +396,11 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
       followAnswer.current = scrollHeight - scrollTop - clientHeight < 80;
     }}>
       {chat.selection && <button className="branch-origin" title={chat.selection} onClick={() => openChat(chat.parentId)}><CornerUpLeft size={14}/>시작 구절 <span>“{chat.selection}”</span></button>}
-      {!chat.messages.length && <div className="chat-empty"><div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div><h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1><p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>{!chat.parentId && <div className="suggestions">{['새로운 개념을 쉽게 설명해 줘', '노트의 내용에서 연결점을 찾는 방법을 알려 줘', '첨부한 문서를 바탕으로 질문에 답해 줘'].map(text => <button key={text} onClick={() => setInput(text)}>{text}<ArrowUp size={14}/></button>)}</div>}</div>}
+      {!chat.messages.length && <div className="chat-empty">
+        <div className="empty-emblem"><GitBranch size={35} strokeWidth={1.2}/></div>
+        <h1>{chat.parentId ? '새로운 생각으로 이어가 보세요.' : '무엇이 궁금한가요?'}</h1>
+        <p>{chat.parentId ? '원래 대화의 맥락을 유지하면서 이 구절을 더 깊이 살펴보세요.' : '질문하고, 생각을 이어가며, 나만의 지식으로 만들어 보세요.'}</p>
+      </div>}
       {chat.messages.map(message => <article key={message.id} data-message-id={message.id} className={`message ${message.role}`}>
         {message.role === 'user' ? <>{message.documentQuote && <DocumentQuoteButton quote={message.documentQuote} onOpen={setReader}/>}<p>{message.content}</p></> : <><AnswerProgress steps={message.progress}/>{message.abstained && <span className="answer-flag abstained" role="status"><CircleSlash size={13}/>보류 · 문서에 근거 없음</span>}{message.ungrounded && <span className="answer-flag ungrounded" role="status"><CircleSlash size={13}/>문서 밖 답변 · 일반 지식</span>}<div className="markdown"><AssistantMarkdown sources={message.sources} onSource={source => openSource(setReader, source, message)}>{message.content}</AssistantMarkdown></div><div className="message-actions"><button onClick={() => branch(chat, message, message.content)}><GitBranch size={14}/>대화 이어가기</button><button onClick={() => capture(message.content, chat.messages.slice(0, chat.messages.indexOf(message)).findLast(item => item.role === 'user')?.content, captureNoteSources(message.content, message.sources))}><NotebookPen size={14}/>노트에 저장</button></div>{related.filter(item => item.sourceMessageId === message.id).map(item => <button className="branch-marker" key={item.id} title={item.selection} onClick={() => update({ branchId: item.id })}><GitBranch size={15}/><span>{item.title}</span></button>)}<AnswerSources message={message} onOpen={setReader}/></>}
       </article>)}
@@ -820,7 +824,30 @@ function AppModal({ modal, onClose }) {
     ].filter(item => !query || `${item.title} ${item.text}`.toLowerCase().includes(query));
     return <Modal title="생각 찾기" onClose={onClose}><div className="search-input"><Search size={19}/><input autoFocus aria-label="작업 공간 검색" placeholder="노트, 대화, 문서를 검색하세요…" value={value} onChange={event => setValue(event.target.value)}/><kbd>⌘K</kbd></div><div className="search-results">{results.slice(0, 30).map(result => <button key={result.id} onClick={() => { result.action(); onClose(); }}><span className="pill">{viewLabels[result.type]}</span><span>{result.title}</span><ChevronRight size={16}/></button>)}{!results.length && <p>검색 결과가 없어요.</p>}</div></Modal>;
   }
-  if (modal === 'workspace' || modal === 'workspace-settings') return <Modal title={modal === 'workspace' ? '새 작업 공간' : '작업 공간 설정'} onClose={onClose}><form onSubmit={event => { event.preventDefault(); if (!value.trim()) return; if (modal === 'workspace') { const item = { id: uid(), name: value.trim(), instructions }; update(previous => ({ ...previous, workspaces: [...previous.workspaces, item], workspaceId: item.id, branchId: null })); setView('Workspaces'); } else update(previous => ({ ...previous, workspaces: previous.workspaces.map(item => item.id === workspace.id ? { ...item, name: value.trim(), instructions } : item) })); onClose(); }}><label className="form-label">이름<input autoFocus required value={value} onChange={event => setValue(event.target.value)} placeholder="주제나 프로젝트 이름을 입력하세요…"/></label><label className="form-label">대화에 참고할 배경<textarea value={instructions} onChange={event => setInstructions(event.target.value)} rows={4} placeholder="AI가 이 작업 공간에 대해 알아야 할 내용을 적어 주세요."/></label><div className="modal-footer"><button className="primary-button" disabled={!value.trim()}>{modal === 'workspace' ? '작업 공간 만들기' : '변경 사항 저장'}</button></div></form></Modal>;
+  if (modal === 'workspace' || modal === 'workspace-settings') {
+    const creating = modal === 'workspace';
+    const name = value.trim();
+    return <Modal title={creating ? '새 작업 공간' : '작업 공간 설정'} onClose={onClose}>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (!name) return;
+        if (creating) {
+          const item = { id: uid(), name };
+          update(previous => ({ ...previous, workspaces: [...previous.workspaces, item], workspaceId: item.id, branchId: null }));
+          setView('Workspaces');
+        } else {
+          update(previous => ({ ...previous, workspaces: previous.workspaces.map(item => item.id === workspace.id ? { ...item, name, instructions } : item) }));
+        }
+        onClose();
+      }}>
+        <label className="form-label">{creating ? '프로젝트 이름' : '이름'}
+          <input autoFocus required value={value} onChange={event => setValue(event.target.value)}/>
+        </label>
+        {!creating && <label className="form-label">대화에 참고할 배경<textarea value={instructions} onChange={event => setInstructions(event.target.value)} rows={4} placeholder="AI가 이 작업 공간에 대해 알아야 할 내용을 적어 주세요."/></label>}
+        <div className="modal-footer"><button className="primary-button" disabled={!name}>{creating ? '작업 공간 만들기' : '변경 사항 저장'}</button></div>
+      </form>
+    </Modal>;
+  }
   return <Modal title="내 작업 공간 설정" onClose={onClose} wide>
     <div className="settings-section">
       <div className="page-eyebrow"><Monitor size={17}/>답변 생성 모델</div>

@@ -144,8 +144,17 @@ try {
 
   // documents belong to their workspace
   await second.getByRole('button', { name: '새 작업 공간' }).click();
-  await second.locator('.modal input').first().fill('다른 과목');
-  await second.getByRole('button', { name: '작업 공간 만들기' }).click();
+  const workspaceDialog = second.getByRole('dialog', { name: '새 작업 공간' });
+  await workspaceDialog.waitFor();
+  if (await workspaceDialog.getByRole('textbox').count() !== 1) throw new Error('workspace creation should only ask for a name');
+  await workspaceDialog.getByRole('textbox', { name: '프로젝트 이름', exact: true }).fill('다른 과목');
+  await workspaceDialog.getByRole('button', { name: '작업 공간 만들기' }).click();
+  await second.getByRole('button', { name: '새 대화', exact: true }).click();
+  const emptyChat = second.locator('.chat-empty');
+  await emptyChat.getByRole('heading', { name: '무엇이 궁금한가요?' }).waitFor();
+  if (await emptyChat.getByRole('button').count()) throw new Error('a new chat should not show suggested questions');
+  await second.getByRole('textbox', { name: '무엇이든 물어보세요' }).waitFor();
+
   await second.locator('.sidebar nav .nav-item', { hasText: '문서' }).first().click();
   await second.locator('.upload-area').waitFor();
   await second.waitForTimeout(800);
