@@ -13,10 +13,13 @@ export function ContextMenu({ menu, close }) {
   useEffect(() => {
     const outside = event => { if (!ref.current?.contains(event.target)) close(); };
     const dismiss = () => close();
+    const scrolled = event => { if (!(event.target instanceof Node) || !ref.current?.contains(event.target)) close(); };
     document.addEventListener('pointerdown', outside, true);
+    window.addEventListener('scroll', scrolled, true);
     window.addEventListener('resize', dismiss);
     return () => {
       document.removeEventListener('pointerdown', outside, true);
+      window.removeEventListener('scroll', scrolled, true);
       window.removeEventListener('resize', dismiss);
     };
   }, [close]);

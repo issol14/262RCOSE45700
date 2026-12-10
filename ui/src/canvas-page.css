@@ -1,36 +1,11 @@
-.canvas-context-menu {
-  position: fixed;
-  z-index: 30;
-  width: 216px;
-  max-width: calc(100vw - 16px);
-  background: var(--lb-layer);
-  border: 1px solid var(--lb-hairline);
-  border-radius: 12px;
-  box-shadow: var(--lb-shadow-pop);
-  padding: 5px;
-}
-
-.canvas-context-menu button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  min-height: 37px;
-  padding: 8px 10px;
-  text-align: left;
-  border-radius: 7px;
-  font-size: 12px;
-}
-
-.canvas-context-menu button:hover,
-.canvas-context-menu button:focus-visible {
-  background: var(--lb-pressed);
-  outline-offset: -3px;
-}
-
-.canvas-context-menu button svg,
 .canvas-note-choice > svg {
   color: var(--lb-primary-text);
+}
+
+.canvas-edges .canvas-edge-target {
+  pointer-events: stroke;
+  stroke: transparent;
+  stroke-width: 12px;
 }
 
 .canvas-note-picker {

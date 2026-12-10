@@ -121,7 +121,7 @@ try {
   step(`canvas opens (${cards} elements)`);
 
   await page.locator('.canvas-toolbar').getByRole('button', { name: '새 노트', exact: true }).click();
-  const noteTitle = page.locator('.note-title');
+  const noteTitle = page.getByRole('textbox', { name: '노트 제목', exact: true });
   await noteTitle.waitFor();
   await noteTitle.fill('캔버스에서 만든 노트');
   await nav('캔버스');
