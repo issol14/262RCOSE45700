@@ -4,6 +4,8 @@ import time
 
 from . import config, evidence, generate, intent, retrieve, summarize
 
+_EXPANDED_TOP_K = 12
+
 _FACTS = """첨부 문서의 사실을 확인하는 튜터다. 질문의 범위와 대상을 유지한다.
 문서에서 확인한 정보만 답하고 핵심 진술에 [1] 형식으로 대응하는 문단을 인용한다.
 관련 단어만 일치하거나 대상, 날짜, 버전이 다르면 근거로 사용하지 않는다.
@@ -111,11 +113,28 @@ async def answer(doc_ids, question, *, standalone=None, selection=None, chat_quo
         if text and kind == intent.INFERENCE and not await _verified(check_question, text, citations, model):
             text, citations = None, []
     if text is None:
+        initial_passages = passages
         passages = await evidence.recover(doc_ids, query, passages, mode=mode, model=model)
         if passages:
             text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
             if text and not await _verified(check_question, text, citations, model):
                 text, citations = None, []
+        if text is None and doc_ids and not selection and not chat_quote:
+            seen = {(p["doc_id"], p["chunk"]["id"]) for p in (*initial_passages, *passages)}
+            try:
+                widened = await asyncio.to_thread(retrieve.retrieve_many, doc_ids, [query], query,
+                                                  top_k=_EXPANDED_TOP_K)
+            except FileNotFoundError:
+                # The index may have been removed after the earlier attempts.
+                widened = []
+            relevant = [p for p in widened if p["rerank"] is not None and p["rerank"] >= tau]
+            added = {(p["doc_id"], p["chunk"]["id"]) for p in relevant} - seen
+            if added:
+                passages = relevant
+                text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
+                cites_new = any((c["doc_id"], c["chunk_id"]) in added for c in citations)
+                if text and (not cites_new or not await _verified(check_question, text, citations, model)):
+                    text, citations = None, []
     if on_token and text:
         await on_token(text)
     return _result(question, standalone, passages, text, citations, started, weak)
