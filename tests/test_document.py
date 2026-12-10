@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 from lb import document, generate, intent, pipeline, summarize
 
 
@@ -28,13 +30,14 @@ def test_full_summary_skips_relevance_search(monkeypatch, llm):
     assert events == [("read", "첨부 문서를 읽고 답변을 준비하고 있어요.", None, False)]
 
 
-def test_inference_uses_premises_even_for_a_question_with_no_calculation_keyword(llm):
+@pytest.mark.parametrize("verdict", ["YES", "```text\nYES.\n```"])
+def test_inference_uses_premises_even_for_a_question_with_no_calculation_keyword(llm, verdict):
     def reply(messages):
         system = messages[0]["content"]
         if system == intent.SYSTEM:
             return "inference"
         if system == document._VERIFY:
-            return "YES"
+            return verdict
         assert system == document._INFERENCE
         return "한 상자에 8개씩 6상자 [1]라서 총 48개예요."
 
@@ -42,6 +45,26 @@ def test_inference_uses_premises_even_for_a_question_with_no_calculation_keyword
     answer = asyncio.run(pipeline.answer(["doc"], "그래서 사과는 모두 몇 개야?", passages=[_passage()]))
     assert not answer["abstained"] and "48" in answer["text"]
     assert answer["citations"][0]["page"] == 3
+
+
+@pytest.mark.parametrize(("value", "finish", "accepted"), [
+    ("  yes.\n", "stop", True),
+    ("`YES`", "stop", True),
+    ("```\r\nYES\r\n```", "stop", True),
+    ("NO", "stop", False),
+    ("YES but the conclusion is unsupported", "stop", False),
+    ("YES\nNO", "stop", False),
+    ("```text\nYES\nNO\n```", "stop", False),
+    ("```text\nYES\n```\nThe citation is unrelated.", "stop", False),
+    ("MAYBE", "stop", False),
+    ("YES", "length", False),
+    ("YES", "content_filter", False),
+])
+def test_verifier_accepts_only_an_unambiguous_complete_yes(llm, value, finish, accepted):
+    llm.reply, llm.finish_reason = value, finish
+    assert asyncio.run(document._verified("상자는 몇 개야?", "6개 [1].", [
+        {"n": 1, "text": "상자는 6개다."},
+    ], None)) is accepted
 
 
 def test_weak_search_uses_recovered_passages_and_checks_answer(monkeypatch, llm):
