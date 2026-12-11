@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, Download, GitBranch, GripVertical, Network, NotebookPen, Plus, Search, X } from 'lucide-react';
+import { ArrowUpRight, Download, GitBranch, GripVertical, Link2Off, Network, NotebookPen, Pencil, Plus, Search, X } from 'lucide-react';
 import { uid } from './store.js';
 import { openStudyReport } from './study-report.js';
 import './canvas-page.css';
@@ -55,46 +55,9 @@ function CanvasNotePicker({ Dialog, notes, cardCounts, onClose, onSelect }) {
   </Dialog>;
 }
 
-function CanvasContextMenu({ menu, onClose, onCreate, onPick, onOpenNote, onDuplicate }) {
-  const ref = useRef(null);
-  useEffect(() => {
-    const firstItem = ref.current?.querySelector('button');
-    firstItem?.focus({ preventScroll: true });
-    function dismiss(event) {
-      if (!ref.current?.contains(event.target)) onClose();
-    }
-    document.addEventListener('pointerdown', dismiss);
-    window.addEventListener('resize', onClose);
-    return () => {
-      document.removeEventListener('pointerdown', dismiss);
-      window.removeEventListener('resize', onClose);
-    };
-  }, [menu]);
-
-  function handleKeys(event) {
-    if (event.key === 'Escape' || event.key === 'Tab') { onClose(); return; }
-    if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const items = [...ref.current.querySelectorAll('button')];
-    const index = items.indexOf(document.activeElement);
-    const next = { ArrowUp: (index - 1 + items.length) % items.length, ArrowDown: (index + 1) % items.length, Home: 0, End: items.length - 1 };
-    items[next[event.key]]?.focus();
-  }
-
-  return <div ref={ref} role="menu" aria-label="캔버스 메뉴" className="canvas-context-menu" style={{ left: `min(${menu.clientX}px, calc(100vw - 226px))`, top: `min(${menu.clientY}px, calc(100dvh - ${menu.note ? 172 : 94}px))` }} onKeyDown={handleKeys}>
-    <button role="menuitem" onClick={onCreate}><NotebookPen size={16}/>새 노트 만들기</button>
-    <button role="menuitem" onClick={onPick}><Plus size={16}/>기존 노트 추가</button>
-    {menu.note && <>
-      <button role="menuitem" onClick={onDuplicate}><Plus size={16}/>이 노트 한 번 더 배치</button>
-      <button role="menuitem" onClick={onOpenNote}><ArrowUpRight size={16}/>노트 열기</button>
-    </>}
-  </div>;
-}
-
-export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpenNote, notify, Dialog, IconButton }) {
+export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpenNote, notify, Dialog, IconButton, showContextMenu }) {
   const [linkFrom, setLinkFrom] = useState(null);
   const [pickPosition, setPickPosition] = useState(null);
-  const [menu, setMenu] = useState(null);
   const [highlight, setHighlight] = useState(null);
   const drag = useRef(null);
   const board = useRef(null);
@@ -115,7 +78,6 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
   }
 
   function openPicker(position = positionOnScreen()) {
-    setMenu(null);
     setPickPosition(position);
   }
 
@@ -128,7 +90,6 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
       return { ...previous, cards: [...previous.cards, card] };
     });
     setPickPosition(null);
-    setMenu(null);
     setHighlight(cardId);
   }
 
@@ -138,12 +99,38 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
     onOpenNote(note);
   }
 
-  function showMenu(event) {
-    event.preventDefault();
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const card = cardsById.get(event.target.closest('[data-card-id]')?.dataset.cardId);
-    const { scrollLeft, scrollTop } = event.currentTarget;
-    setMenu({ clientX: event.clientX, clientY: event.clientY, position: { x: event.clientX - bounds.left + scrollLeft, y: event.clientY - bounds.top + scrollTop }, note: notesById.get(card?.noteId) });
+  function positionAt(event) {
+    if (!event.clientX && !event.clientY) return positionOnScreen();
+    const { scrollLeft, scrollTop } = board.current;
+    const bounds = board.current.getBoundingClientRect();
+    return { x: event.clientX - bounds.left + scrollLeft, y: event.clientY - bounds.top + scrollTop };
+  }
+
+  function boardMenu(event) {
+    const position = positionAt(event);
+    showContextMenu(event, [
+      { label: '새 노트 만들기', icon: NotebookPen, action: () => makeNote(position) },
+      { label: '기존 노트 추가', icon: Plus, action: () => openPicker(position) },
+    ]);
+  }
+
+  function cardMenu(event, card, note) {
+    const position = positionAt(event);
+    showContextMenu(event, [
+      { label: '노트 열기', icon: ArrowUpRight, disabled: !note, action: () => onOpenNote(note) },
+      { label: '이 노트 한 번 더 배치', icon: Plus, disabled: !note, action: () => placeNote(note, position) },
+      { label: '다른 카드와 연결', icon: GitBranch, action: () => linkCard(card) },
+      { label: '캔버스에서 카드 제거', icon: X, danger: true, action: () => removeCard(card) },
+    ]);
+  }
+
+  function edgeMenu(event, edge) {
+    showContextMenu(event, [
+      { label: '연결 이름 바꾸기', icon: Pencil, action: () => renameEdge(edge) },
+      { label: '연결 제거', icon: Link2Off, danger: true, action: () => {
+        update(previous => ({ ...previous, edges: previous.edges.filter(item => item.id !== edge.id) }));
+      } },
+    ]);
   }
 
   function startDrag(event, card) {
@@ -186,7 +173,7 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
       <button className="subtle-button" onClick={() => openStudyReport(state, workspace, notify)}><Download size={16}/>학습 PDF</button>
     </div>
     {linkFrom && <div className="canvas-hint">다른 카드의 ‘연결’을 눌러 주세요.<button onClick={() => setLinkFrom(null)}>취소</button></div>}
-    <div className="canvas-scroll" ref={board} onContextMenu={showMenu} onScroll={() => { if (menu) setMenu(null); }}>
+    <div className="canvas-scroll" ref={board} tabIndex={0} role="region" aria-label="노트 캔버스" onContextMenu={boardMenu}>
       <div className="canvas-board">
         <svg className="canvas-edges" width={boardWidth} height={boardHeight}>
           <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--green)"/></marker></defs>
@@ -198,15 +185,17 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
             const startY = from.y + 90;
             const endX = to.x;
             const endY = to.y + 90;
-            return <g key={edge.id}>
-              <path d={`M${startX},${startY} C${startX + 100},${startY} ${endX - 100},${endY} ${endX},${endY}`} markerEnd="url(#arrow)"/>
+            const path = `M${startX},${startY} C${startX + 100},${startY} ${endX - 100},${endY} ${endX},${endY}`;
+            return <g key={edge.id} tabIndex={0} aria-label={`연결: ${edge.label}`} onContextMenu={event => edgeMenu(event, edge)}>
+              <path d={path} markerEnd="url(#arrow)"/>
+              <path className="canvas-edge-target" d={path} aria-hidden="true"/>
               <text x={(startX + endX) / 2} y={(startY + endY) / 2 - 10} onClick={() => renameEdge(edge)}>{edge.label}</text>
             </g>;
           })}
         </svg>
         {cards.map(card => {
           const note = notesById.get(card.noteId);
-          return <article key={card.id} data-card-id={card.id} className={`canvas-card ${linkFrom === card.id ? 'linking' : ''}`} style={{ left: card.x, top: card.y }} onPointerDown={event => startDrag(event, card)} onPointerMove={event => moveCard(event, card)} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
+          return <article key={card.id} data-card-id={card.id} className={`canvas-card ${linkFrom === card.id ? 'linking' : ''}`} style={{ left: card.x, top: card.y }} tabIndex={-1} onContextMenu={event => cardMenu(event, card, note)} onPointerDown={event => startDrag(event, card)} onPointerMove={event => moveCard(event, card)} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
             <div className="canvas-card-heading"><NotebookPen size={15}/><span>노트</span><GripVertical size={15}/></div>
             <h3>{note?.title || '삭제된 노트'}</h3>
             <p>{note?.nodes.map(node => node.text).join(' ').slice(0, 180)}</p>
@@ -220,7 +209,6 @@ export function CanvasWorkspace({ state, update, workspace, onCreateNote, onOpen
       </div>
     </div>
     <div className="canvas-footer"><Network size={15}/>카드 {cards.length}개 <span>연결 이름을 누르면 수정할 수 있어요.</span></div>
-    {menu && <CanvasContextMenu menu={menu} onClose={() => setMenu(null)} onCreate={() => makeNote(menu.position)} onPick={() => openPicker(menu.position)} onDuplicate={() => placeNote(menu.note, menu.position)} onOpenNote={() => { setMenu(null); onOpenNote(menu.note); }}/>}
     {pickPosition && <CanvasNotePicker Dialog={Dialog} notes={notes} cardCounts={cardCounts} onClose={() => setPickPosition(null)} onSelect={note => placeNote(note, pickPosition)}/>}
   </div>;
 }
