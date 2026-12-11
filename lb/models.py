@@ -21,9 +21,10 @@ def reranker():
                         model_kwargs={"torch_dtype": "float16"})
 
 
-def _post(url, body):
+def _post(url, body, key=None):
     import requests
-    r = requests.post(url, json=body, timeout=120)
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    r = requests.post(url, json=body, headers=headers, timeout=120)
     r.raise_for_status()
     return r.json()
 
@@ -33,7 +34,8 @@ def embed(texts, batch_size=32, on_batch=None) -> np.ndarray:
     if config.EMBED_URL:
         out = []
         for i in range(0, len(texts), batch_size):
-            data = _post(config.EMBED_URL, {"model": config.REMOTE_EMBED_MODEL, "input": texts[i:i + batch_size]})["data"]
+            data = _post(config.EMBED_URL, {"model": config.REMOTE_EMBED_MODEL, "input": texts[i:i + batch_size]},
+                         config.EMBED_API_KEY)["data"]
             out += [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
             if on_batch:
                 on_batch(len(out), len(texts))
@@ -51,7 +53,8 @@ def rerank(query, passages, batch_size=32) -> np.ndarray:
     if not passages:
         return np.zeros(0, dtype=np.float32)
     if config.RERANK_URL:
-        res = _post(config.RERANK_URL, {"model": config.REMOTE_RERANK_MODEL, "query": query, "documents": passages})
+        res = _post(config.RERANK_URL, {"model": config.REMOTE_RERANK_MODEL, "query": query, "documents": passages},
+                    config.RERANK_API_KEY)
         s = np.zeros(len(passages), dtype=np.float32)
         for x in res["results"]:
             s[x["index"]] = x["relevance_score"]

@@ -200,6 +200,43 @@ def _focus_rects(chunk, text, n):
     return [chunk["rects"][i] for i in sorted(top) if scores[i] >= 0.7 * best]
 
 
+_GROUP = re.compile(r"\[\d{1,2}\](?:\s*,?\s*\[\d{1,2}\])*")
+
+
+def reselect_citations(text, passages, margin):
+    """Point each citation at the passage that best supports the sentence it closes.
+
+    The claim behind a citation group ("[3]" or "[3], [5]") is the text from the previous
+    group or line break up to it. The reranker scores the claim against every passage;
+    [n] becomes [m] only when m outscores n by at least `margin`, so a tie (the same
+    sentence on two pages) keeps the model's choice. Returns (text, number of marks moved).
+    """
+    from . import models
+    docs = [p["chunk"]["text"] for p in passages]
+    out, last, moved, cache = [], 0, 0, {}
+    for m in _GROUP.finditer(text):
+        head = text[last:m.start()]
+        claim = re.split(r"\n", head)[-1].strip(" ,.:;-·")
+        nums = [int(x) for x in re.findall(r"\d{1,2}", m.group(0))]
+        new = nums
+        if len(claim) >= 8 and all(1 <= n <= len(passages) for n in nums):
+            if claim not in cache:
+                cache[claim] = models.rerank(claim, docs)
+            s = cache[claim]
+            best = int(max(range(len(s)), key=lambda i: s[i]))
+            new = []
+            for n in nums:
+                k = best + 1 if best != n - 1 and s[best] >= s[n - 1] + margin else n
+                moved += k != n
+                if k not in new:
+                    new.append(k)
+        sep = ", " if "," in m.group(0) else ""
+        out += [head, sep.join(f"[{k}]" for k in new)]
+        last = m.end()
+    out.append(text[last:])
+    return "".join(out), moved
+
+
 def parse_citations(text, passages):
     seen, cites = set(), []
     for m in re.finditer(r"\[(\d{1,2})\]", text):

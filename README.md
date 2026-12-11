@@ -21,8 +21,8 @@
 Python 3.12, [uv](https://docs.astral.sh/uv/), Node 20 이상이 필요하다.
 
 ```bash
-cp .env.example .env      # LB_LLM_API_KEY, LB_EMBED_URL, LB_RERANK_URL 을 채운다
-scripts/run.sh            # http://127.0.0.1:8000  (처음엔 .venv 와 ui/dist 를 만든다)
+cp .env.example .env      # LB_LLM_API_KEY, LB_EMBED_URL 을 채운다 (bge 재정렬로 돌릴 때만 LB_RERANK_URL)
+scripts/run.sh            # http://127.0.0.1:8000  (처음엔 .venv 와 ui/dist 를, macOS면 OCR 도구도 만든다)
 ```
 
 서버는 127.0.0.1에만 열린다. 생성 · 임베딩 · 재정렬은 `.env`에 적은 엔드포인트(Furiosa RNGD)를 쓴다.
@@ -41,10 +41,10 @@ tests/     서버 테스트 (엔드포인트 없이)
 
 | 단계 | 구현 | 위치 |
 |---|---|---|
-| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화 | `lb/parse.py` |
+| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화. 글자 층이 없는 쪽은 macOS Vision OCR로 읽음(맥에서만) | `lb/parse.py` · `tools/vision_ocr.swift` |
 | Chunk | 한 쪽 안에서 블록을 ~700자로 묶음. 쪽을 넘지 않음 | `lb/parse.py` |
 | Index | BGE-M3 dense + BM25(Kiwi 형태소), 문서별 | `lb/index.py` |
-| Retrieve | dense 30 + BM25 30 → RRF → bge-reranker-v2-m3로 20개 재정렬 → 상위 5 | `lb/retrieve.py` |
+| Retrieve | dense 30 + BM25 30 → RRF → Qwen3-Reranker-8B로 20개 재정렬 → 상위 5 (`LB_RERANKER=bge`면 bge-reranker-v2-m3) | `lb/retrieve.py` |
 | Gate | 재정렬 최고 점수 < τ(0.01)면 생성 없이 보류 | `lb/pipeline.py` |
 | Generate | 질문 유형별 설명 틀 + [n] 인용 | `lb/generate.py` |
 | Ground | 인용 [n]의 앞 문장과 겹치는 블록만 강조 좌표로 | `lb/generate.py` |
@@ -68,7 +68,7 @@ tests/     서버 테스트 (엔드포인트 없이)
 
 ```bash
 uv pip install --python .venv/bin/python -r requirements-dev.txt
-.venv/bin/python -m pytest -q        # 서버 33개, 엔드포인트 없이
+.venv/bin/python -m pytest -q        # 서버 39개, 엔드포인트 없이 (OCR 시험은 macOS에서만)
 cd ui && npm test                    # 화면 모듈 14개
 BASE=http://127.0.0.1:8000 PDF=<파일> Q='<문서가 답하는 질문>' node e2e/smoke.mjs   # 브라우저로 끝까지 (앱이 켜져 있을 때)
 ```
@@ -79,14 +79,26 @@ Allganize RAG-Evaluation-Dataset-KO로 쟀다. 결과는 `results/REPORT.md`(평
 다시 재려면 문항과 PDF를 `data/allganize`에 두고 `scripts/regress.sh`를 돌린다(생성 약 125회 + 판정 약 120회 호출).
 
 - τ와 설정은 개발셋(텍스트형 29문항)으로만 정했다. 평가셋으로는 고르지 않았다.
+- 보류는 두 셋으로 잰다: 다른 분야 문서에 묻는 `eval_neg`, 같은 분야의 다른 문서에 묻는 `eval_negsame`(더 어렵다).
+- 검색만 재기(생성 없음): `python -m bench.retr_eval --set eval --tag <이름>`.
+
+설정 스위치(환경 변수, 기본값이 제출 판):
+
+| 변수 | 기본 | 뜻 |
+|---|---|---|
+| `LB_RERANKER` | `qwen` | `bge`면 bge-reranker-v2-m3(`LB_RERANK_URL`) |
+| `LB_OCR` | `auto` | `off`면 글자 층 없는 쪽을 읽지 않고 그런 PDF를 거절 |
+| `LB_INDEX_NORMALIZE` | `0` | 검색용 글자 정규화(재 봤으나 이득 없음) |
+| `LB_NEIGHBOR_PAGES` | `0` | 쪽 경계 이웃 문단을 근거에 붙이기(재 봤으나 이득 없음) |
+| `LB_CITE_RESELECT` | `0` | 재정렬 점수로 인용 문단 다시 고르기(재 봤으나 이득 없음) |
 - 답은 τ를 끈 채로 만들고 재정렬 점수를 함께 저장한다. 그래서 τ는 나중에 다시 계산할 수 있다.
 
 ## 알려진 한계
 
-- 스캔 PDF는 텍스트가 없어 업로드할 때 거절한다. OCR은 범위 밖이다.
+- 글자 층이 없는 쪽(스캔)은 macOS에서만 OCR로 읽는다. 다른 환경에서는 그런 PDF를 업로드할 때 거절한다.
 - PDF만 받는다. 형광펜과 필기 자리에 쓰는 좌표를 PDF 쪽에서 읽기 때문이다.
 - 강조는 텍스트 블록 단위다. 영역 질문의 인용은 고른 영역이 아니라 검색된 문단을 가리킨다.
-- 정답 판정은 LLM이 한다. 보류 평가는 다른 분야 문서에 묻는 방식이라 쉽다.
+- 정답 판정은 LLM이 한다. 사람이 다시 채점하지는 않았다.
 - 한 사람이 쓰는 앱이다. 로그인이 없고, 두 창에서 같은 대화를 동시에 고치면 나중에 저장한 쪽이 남는다.
 - 답이 길이 제한에 걸려 잘렸는지는 알리지 못한다.
 

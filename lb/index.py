@@ -63,7 +63,10 @@ def build(doc_id: str, pdf_path, on_page=None, log=None) -> Path:
     d = config.INDEX_DIR / doc_id
     d.mkdir(parents=True, exist_ok=True)
     chunks, n_pages = chunk_pdf(pdf_path, on_page=on_page)
-    texts = [c["text"] for c in chunks]
+    texts = [c.get("index_text", c["text"]) for c in chunks]
+    n_ocr = len({c["page"] for c in chunks if c.get("ocr")})
+    if n_ocr:
+        log(f"글자 층이 없는 {n_ocr}쪽은 쪽 그림에서 글자를 읽음(OCR)", key="ocr")
     log(f"문단 {len(chunks)}개로 나누기 · 쪽을 넘지 않게", key="chunk")
     log(f"문단 의미 벡터 만들기 0 / {len(texts)}", key="embed")
     dense = (models.embed(texts, on_batch=lambda n, t: log(f"문단 의미 벡터 만들기 {n} / {t}", key="embed"))

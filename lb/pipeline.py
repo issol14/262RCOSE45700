@@ -86,6 +86,10 @@ async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rew
         res.update(text=generate.ABSTAIN, abstained=True, gate=True, citations=[], ttft_s=None,
                    total_s=time.perf_counter() - t0)
         return res
+    if config.NEIGHBOR_PAGES and not region_image:
+        passages = retrieve.add_page_neighbors(passages, None if isinstance(doc_id, (list, tuple)) else doc_id)
+        res["context"] = [{"page": p["chunk"]["page"], "chunk_id": p["chunk"]["id"], "neighbor": bool(p.get("neighbor"))}
+                          for p in passages]
     msgs = [{"role": "system", "content": generate.SYSTEM},
             {"role": "user", "content": generate.build_user(question, passages, selection, standalone=standalone,
                                                            doc_names=doc_names, memory=memory)}]
@@ -97,6 +101,10 @@ async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rew
     text, ttft, _ = await generate.chat(msgs, model=model, temperature=temperature, seed=seed, on_token=on_token)
     text = generate.normalize_citations(text, len(passages))
     abstained = generate.is_abstain(text)
+    if config.CITE_RESELECT and not region_image and not abstained:
+        # the streamed tokens keep the model's numbers; the final text and citations carry the moved ones
+        text, res["reselected"] = await asyncio.to_thread(
+            generate.reselect_citations, text, passages, config.CITE_RESELECT_MARGIN)
     res.update(text=text, abstained=abstained, gate=False,
                citations=[] if abstained else generate.parse_citations(text, passages),
                ttft_s=(ttft + t_ret) if ttft is not None else None, total_s=time.perf_counter() - t0)

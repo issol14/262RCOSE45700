@@ -45,12 +45,17 @@ def rows():
 
 
 def scanned_docs():
-    """Documents with no extractable text (scanned). The product rejects these (OCR is Out)."""
+    """Documents with no text layer at all (scanned).
+
+    Read from the PDFs, not from the index: the negative sets below exclude these,
+    and an index built with OCR must not change which documents the negatives land on.
+    """
+    import fitz
     out = set()
     for d in doc_ids():
-        meta = config.INDEX_DIR / d / "meta.json"
-        if meta.exists() and json.loads(meta.read_text())["chunks"] == 0:
-            out.add(d)
+        with fitz.open(pdf_path(d)) as doc:
+            if all(len(p.get_text("text").strip()) < 2 for p in doc):
+                out.add(d)
     return out
 
 
@@ -68,6 +73,26 @@ def _negatives(items, all_rows, seed):
     return neg
 
 
+def _negatives_same_domain(items, all_rows, seed):
+    """Each question asked against another document of its own domain (harder abstain set).
+
+    A same-domain document can still hold the answer (two finance reports on one topic),
+    so answered items need checking by eye before they count as false answers.
+    """
+    rng = random.Random(seed)
+    scan = scanned_docs()
+    by_dom = {}
+    for r in all_rows:
+        if r["doc_id"] not in scan:
+            by_dom.setdefault(r["domain"], set()).add(r["doc_id"])
+    neg = []
+    for it in items:
+        pool = sorted(by_dom.get(it["domain"], set()) - {it["doc_id"]})
+        if pool:
+            neg.append({**it, "doc_id": rng.choice(pool), "answerable": False, "gold_doc_id": it["doc_id"]})
+    return neg
+
+
 def load(name):
     rs = rows()
     sets = {
@@ -76,6 +101,7 @@ def load(name):
     }
     sets["eval_neg"] = _negatives(sets["eval"], rs, seed=7)
     sets["dev_neg"] = _negatives(sets["dev"], rs, seed=11)
+    sets["eval_negsame"] = _negatives_same_domain(sets["eval"], rs, seed=17)
     rng = random.Random(5)
     ti = [r for r in rs if r["type"] in ("table", "image")]
     sets["s5"] = rng.sample(ti, 10)

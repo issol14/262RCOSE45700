@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from lb import config, export, index, region, store
-from lb.parse import text_ratio
+from lb.parse import ocr_available, text_ratio
 
 from .common import DOCS, id_ok, read_json, rect_ok, union
 
@@ -60,6 +60,8 @@ def _index_job(did, path):
             log("앞 문서 처리가 끝나기를 기다리는 중", key="wait")
         with _index_lock:
             index.build(did, path, on_page=progress, log=log)
+        if not index.load(did).chunks:
+            raise ValueError("읽을 수 있는 글이 없어요")
         store.doc_log(did, f"준비 완료 · {time.perf_counter() - t0:.1f}초", key="ready", done=True)
         store.update_doc(did, status="ready")
     except Exception as e:  # shown on the document row
@@ -91,7 +93,7 @@ async def upload(file: UploadFile = File(...), workspace: str = Form(...)):
     n_pages = pdf.page_count
     readable = text_ratio(pdf) >= 20
     pdf.close()
-    if not readable:
+    if not readable and not ocr_available():
         raise HTTPException(400, "텍스트를 읽을 수 없는 문서예요. 스캔한 PDF는 지원하지 않아요.")
     doc = store.create_doc(workspace, name)
     DOCS.mkdir(parents=True, exist_ok=True)

@@ -18,14 +18,45 @@ EMBED_URL = os.environ.get("LB_EMBED_URL")
 RERANK_URL = os.environ.get("LB_RERANK_URL")
 REMOTE_EMBED_MODEL = os.environ.get("LB_REMOTE_EMBED_MODEL", "furiosa-ai/bge-m3")
 REMOTE_RERANK_MODEL = os.environ.get("LB_REMOTE_RERANK_MODEL", "furiosa-ai/bge-reranker-v2-m3")
+# the bge endpoints need no key; the Qwen3 embedding / reranker sit behind the LLM endpoint's key
+EMBED_API_KEY = os.environ.get("LB_EMBED_API_KEY")
+RERANK_API_KEY = os.environ.get("LB_RERANK_API_KEY")
+# Reranker (default qwen since 12/2): Qwen3-Reranker-8B on the course endpoint, with the LLM key. On Korean
+# questions over English lecture slides it ranks the gold slide far better than bge and clears the abstain gate;
+# on the Korean evaluation set it is level with bge. About +0.5 s per question (20 passages), +1.6 s for 60.
+# LB_RERANKER=bge goes back to bge-reranker-v2-m3 at LB_RERANK_URL (or the local model when that is unset).
+# The Qwen reranker has its own address (LB_QWEN_RERANK_URL), so an .env that names the bge endpoint in
+# LB_RERANK_URL does not send Qwen requests there.
+RERANKER = os.environ.get("LB_RERANKER", "qwen")
+if RERANKER == "qwen":
+    RERANK_URL = os.environ.get("LB_QWEN_RERANK_URL", "https://endpoint.access.furiosa.dev/v1/rerank")
+    REMOTE_RERANK_MODEL = "furiosa-ai/Qwen3-Reranker-8B"
+    RERANK_API_KEY = os.environ.get("LB_QWEN_RERANK_API_KEY") or os.environ.get("LB_LLM_API_KEY")
 
 CHUNK_CHARS = int(os.environ.get("LB_CHUNK_CHARS", 700))   # target chunk length (Korean chars)
+# Pages without a text layer (scans, text drawn as images) are read with OCR when a reader is available.
+# "off" keeps the old behaviour; otherwise the macOS Vision reader at OCR_BIN is used if present.
+OCR = os.environ.get("LB_OCR", "auto")
+OCR_BIN = Path(os.environ.get("LB_OCR_BIN", DATA / "bin" / "vision_ocr"))
+OCR_MIN_CHARS = 20       # a page with fewer extractable characters than this is OCR'd
+OCR_DPI = 200
+# search-only text normalisation (lb/parse.py index_text); the reranker reads RERANK_FIELD
+INDEX_NORMALIZE = os.environ.get("LB_INDEX_NORMALIZE", "0") == "1"   # off: no measured gain (11/23)
+INDEX_SPACE_MIN = int(os.environ.get("LB_INDEX_SPACE_MIN", 8))   # 0 turns re-spacing off
+RERANK_FIELD = os.environ.get("LB_RERANK_FIELD", "text")         # "text" or "index_text"
 TOP_DENSE = 30
 TOP_BM25 = 30
 TOP_RERANK_IN = 20       # candidates passed to the reranker (per document)
 MAX_RERANK_POOL = 60     # cap for a space with several documents
 TOP_CONTEXT = 5          # passages given to the generator
 ABSTAIN_TAU = float(os.environ.get("LB_ABSTAIN_TAU", 0.01))  # min reranker score to answer: just above the highest dev negative (0.005)
+# S2 citation experiments (11/28), both off by default.
+# NEIGHBOR_PAGES: also give the generator the chunk just across each passage's page edge.
+# CITE_RESELECT: move a [n] to the passage the reranker finds supports its sentence better
+# by at least CITE_RESELECT_MARGIN; otherwise the model's choice stays.
+NEIGHBOR_PAGES = os.environ.get("LB_NEIGHBOR_PAGES", "0") == "1"
+CITE_RESELECT = os.environ.get("LB_CITE_RESELECT", "0") == "1"
+CITE_RESELECT_MARGIN = float(os.environ.get("LB_CITE_RESELECT_MARGIN", 0.1))
 
 MAX_UPLOAD_MB = 50
 
