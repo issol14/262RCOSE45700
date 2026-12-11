@@ -13,7 +13,7 @@ import fitz
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from lb import config, generate, index, parse, pipeline, region, retrieve, store
+from lb import config, generate, highlight, index, parse, pipeline, region, retrieve, store
 
 from .common import DOCS, id_ok, models, read_json
 from .prompts import GENERAL
@@ -87,9 +87,27 @@ def _page_figures(doc_id, page):
         return ()
 
 
+@functools.lru_cache(maxsize=256)
+def _page_lines(doc_id, page):
+    """The text lines of one page, read again when an answer shows it (the index keeps whole blocks)."""
+    try:
+        with fitz.open(DOCS / f"{doc_id}.pdf") as pdf:
+            return highlight.page_lines(pdf[page - 1])
+    except Exception as e:   # the blocks as indexed are better than no highlight
+        print(f"[highlight] {doc_id} p.{page}: {e}", flush=True)
+        return []
+
+
+def _sentences(doc_id, chunk, rects):
+    """S2: the highlight is widened to start where its sentence starts and end where it ends (on that page).
+    Pages read with OCR keep their boxes: they have no text layer to follow."""
+    return rects if chunk.get("ocr") else highlight.align(_page_lines(doc_id, chunk["page"]), rects)
+
+
 def _sources(res, names):
     """Every passage the answer saw, in citation order: sources[n-1] is what [n] points at.
-    Cited passages carry the focused rects (the blocks the claim draws on), the rest their chunk rects."""
+    Cited passages carry the focused rects (the blocks the claim draws on), the rest their chunk rects;
+    either is then widened to whole sentences."""
     cited = {c["n"]: c for c in res.get("citations", [])}
     out = []
     for n, r in enumerate(res.get("retrieved", []), 1):
@@ -101,8 +119,8 @@ def _sources(res, names):
         said = "\n".join(b for b, br in zip(chunk.get("blocks", []), chunk["rects"]) if br in rects) or chunk["text"]
         figures = parse.figures_near(rects, _page_figures(r["doc_id"], chunk["page"]), said)
         out.append({"documentId": r["doc_id"], "name": names.get(r["doc_id"], "문서"), "page": chunk["page"],
-                    "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"], "rects": rects,
-                    **({"figures": figures} if figures else {})})
+                    "endPage": chunk["page"], "text": chunk["text"], "score": r["rerank"],
+                    "rects": _sentences(r["doc_id"], chunk, rects), **({"figures": figures} if figures else {})})
     return out
 
 
@@ -140,9 +158,12 @@ async def _turn(b, question, emit):
         if not ids:
             return {"sources": []}
         passages = await asyncio.to_thread(retrieve.retrieve_many, ids, [question], question)
-        return {"sources": [{"documentId": p["doc_id"], "name": names[p["doc_id"]], "page": p["chunk"]["page"],
-                             "endPage": p["chunk"]["page"], "text": p["chunk"]["text"], "score": p["rerank"],
-                             "rects": p["chunk"]["rects"]} for p in passages]}
+
+        def found():
+            return [{"documentId": p["doc_id"], "name": names[p["doc_id"]], "page": p["chunk"]["page"],
+                     "endPage": p["chunk"]["page"], "text": p["chunk"]["text"], "score": p["rerank"],
+                     "rects": _sentences(p["doc_id"], p["chunk"], p["chunk"]["rects"])} for p in passages]
+        return {"sources": await asyncio.to_thread(found)}
 
     held = []          # the first characters are held back so a bare "미확인" never flashes on screen
     released = False
