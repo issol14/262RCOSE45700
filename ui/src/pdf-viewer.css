@@ -153,6 +153,7 @@
 .pdf-highlights { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
 .pdf-highlight { position: absolute; background: color-mix(in srgb, var(--highlight) 58%, transparent); border-radius: 2px; }
 .pdf-highlight.region { background: color-mix(in srgb, var(--highlight) 24%, transparent); border: 2px solid var(--highlight); }
+.pdf-highlight.figure { background: color-mix(in srgb, var(--highlight) 10%, transparent); border-style: dashed; }
 .pdf-region-picker, .pdf-marked-region { position: absolute; z-index: 2; }
 .pdf-region-picker { inset: 0; cursor: crosshair; touch-action: none; }
 .pdf-marked-region { border: 2px solid var(--lb-marker-strong); background: color-mix(in srgb, var(--lb-marker) 25%, transparent); pointer-events: none; }
@@ -229,6 +230,10 @@
 }
 
 .reader-notes > ul { list-style: none; margin: 0; padding: 4px 10px; }
+.reader-notes-filter { display: flex; gap: 6px; padding: 8px 15px 2px; }
+.reader-notes-filter button { padding: 4px 10px; border: 1px solid var(--lb-hairline); border-radius: 12px; font-size: 11px; color: var(--lb-text-sub); }
+.reader-notes-filter button[aria-selected='true'] { background: var(--lb-primary-weak); border-color: transparent; color: var(--lb-text); }
+.reader-notes-empty { margin: 0; padding: 8px 15px; color: var(--lb-text-sub); font-size: 11px; }
 .reader-notes li > button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 5px; text-align: left; }
 .reader-notes li > button:hover { background: var(--lb-pressed); }
 .reader-notes li > button.active { background: var(--lb-primary-weak); border-radius: 5px; }
@@ -242,6 +247,10 @@
 .reader-note label { display: grid; gap: 3px; color: var(--lb-text-sub); }
 .reader-note textarea { min-width: 0; padding: 4px 6px; border: 1px solid var(--lb-hairline); border-radius: 5px; color: var(--lb-text); background: var(--lb-layer); }
 .reader-note .text-button { justify-self: start; }
+.note-side { display: grid; gap: 5px; margin-top: 2px; padding: 7px 0 0 9px; border-top: 1px solid var(--lb-hairline); border-left: 2px solid var(--lb-hairline); }
+.note-side > strong { display: flex; align-items: center; gap: 5px; color: var(--lb-text-sub); font-weight: 550; }
+.note-side-turn p { margin: 0; overflow-wrap: anywhere; }
+.note-side-turn .note-side-question { color: var(--lb-text-sub); }
 
 @media (max-width: 1100px) {
   .workspace-content > .document-reader { width: 49%; }
@@ -253,4 +262,6 @@
   .workspace-content.reader-question-open > .document-reader { display: none; }
   .workspace-content .reader-return-button { position: absolute; right: 12px; top: 51px; display: inline-flex; z-index: 8; min-height: 28px; padding: 5px 7px; }
   .workspace-content .reader-back-to-chat { display: inline-flex; }
+  /* the 문서 보기 button sits over the top of the chat: keep the first message clear of it */
+  .workspace-content.reader-question-open .messages { padding-top: 50px; }
 }

@@ -1,6 +1,7 @@
 """Documents of a workspace: upload, indexing with a live log, the file, its text, and the
 PDF with the learner's margin notes written in (S8)."""
 import asyncio
+import os
 import threading
 import time
 import unicodedata
@@ -11,7 +12,7 @@ import fitz
 from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from lb import config, export, index, region, store
+from lb import config, convert, export, index, region, store
 from lb.parse import ocr_available, text_ratio
 
 from .common import DOCS, id_ok, read_json, rect_ok, union
@@ -25,7 +26,10 @@ def public(d):
     p = DOCS / f"{d['id']}.pdf"
     status = {"ready": "ready", "error": "failed"}.get(d["status"], "indexing")
     log = d.get("log") or []
+    source = os.path.splitext(d["name"])[1].lower()
     return {"id": d["id"], "workspaceId": d["space_id"], "name": d["name"], "extension": ".pdf",
+            # S7: the format it was uploaded in, when it was turned into the PDF kept here
+            "sourceFormat": source[1:].upper() if source in convert.OFFICE + convert.HANGUL else None,
             "size": p.stat().st_size if p.exists() else 0, "pages": d["pages_total"] or 0,
             "createdAt": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(d["created_at"])),
             "chunkCount": index.load(d["id"]).meta.get("chunks", 0) if status == "ready" and index.exists(d["id"]) else 0,
@@ -80,12 +84,19 @@ async def upload(file: UploadFile = File(...), workspace: str = Form(...)):
         raise HTTPException(400, "작업 공간을 확인해 주세요.")
     # keep only the file's own name: no client path, one Unicode form (macOS sends NFD Hangul)
     name = unicodedata.normalize("NFC", (file.filename or "문서.pdf").replace("\\", "/").rsplit("/", 1)[-1])[:200] or "문서.pdf"
-    if not name.lower().endswith(".pdf"):
-        # the rects behind highlights and margin notes are read from PDF pages only
-        raise HTTPException(400, f"PDF 파일을 올려 주세요. 최대 {config.MAX_UPLOAD_MB} MB까지 지원해요.")
+    ext = os.path.splitext(name)[1].lower()
+    if ext != ".pdf" and ext not in convert.formats():
+        # the rects behind highlights and margin notes are read from PDF pages only; S7 formats become one first
+        kinds = " · ".join(e[1:].upper() for e in (".pdf", *convert.formats()))
+        raise HTTPException(400, f"{kinds} 파일을 올려 주세요. 최대 {config.MAX_UPLOAD_MB} MB까지 지원해요.")
     data = await file.read()
     if len(data) > config.MAX_UPLOAD_MB * 1024 * 1024:
         raise HTTPException(413, f"파일이 {config.MAX_UPLOAD_MB} MB를 넘어요.")
+    if ext != ".pdf":
+        try:
+            data = await asyncio.to_thread(convert.to_pdf, data, ext)
+        except ValueError as e:
+            raise HTTPException(422, f"{ext[1:].upper()} 파일을 PDF로 바꾸지 못했어요: {e}")
     try:
         pdf = fitz.open(stream=data, filetype="pdf")
     except Exception:
@@ -100,7 +111,7 @@ async def upload(file: UploadFile = File(...), workspace: str = Form(...)):
     path = DOCS / f"{doc['id']}.pdf"
     path.write_bytes(data)
     store.update_doc(doc["id"], pages_total=n_pages)
-    store.doc_log(doc["id"], f"파일 받음 · {n_pages}쪽 · {len(data) / 1e6:.1f}MB", key="upload")
+    store.doc_log(doc["id"], f"파일 받음{f' · {ext[1:].upper()}에서 PDF로 바꿈' if ext != '.pdf' else ''} · {n_pages}쪽 · {len(data) / 1e6:.1f}MB", key="upload")
     threading.Thread(target=_index_job, args=(doc["id"], path), daemon=True).start()
     return public(store.get_doc(doc["id"]))
 
@@ -167,11 +178,18 @@ def delete_document(did: str):
 # ---- the PDF with margin notes written in
 
 def _valid_notes(notes, pages):
+    def text(t):
+        return isinstance(t, str) and len(t) <= 30000 and t.strip()
+
+    def side_ok(side):   # S6: the side chat's turns that sit under this note
+        return side is None or (isinstance(side, list) and len(side) <= 40 and all(
+            isinstance(t, dict) and text(t.get("question")) and text(t.get("answer")) for t in side))
+
     def ok(n):
         return (isinstance(n, dict) and isinstance(n.get("page"), int) and not isinstance(n.get("page"), bool)
                 and 1 <= n["page"] <= pages
                 and all(isinstance(t, str) and len(t) <= 30000 for t in (n.get("excerpt") or "", n.get("question"), n.get("answer")))
-                and n["question"].strip() and n["answer"].strip())
+                and n["question"].strip() and n["answer"].strip() and side_ok(n.get("side")))
     return isinstance(notes, list) and 0 < len(notes) <= 200 and all(ok(n) for n in notes)
 
 
@@ -205,10 +223,12 @@ async def annotated_file(did: str, request: Request):
     try:
         placed = [{"page": n["page"], "rect": _note_rect(pdf, n), "quote": (n.get("excerpt") or "").strip(),
                    "status": "understood" if n.get("status") == "understood" else "confused",
-                   "items": [{"question": n["question"], "text": n["answer"]}]} for n in notes]
+                   "items": [{"question": n["question"], "text": n["answer"]}]
+                   + [{"question": t["question"], "text": t["answer"], "side": True} for t in n.get("side") or []]} for n in notes]
     finally:
         pdf.close()
-    stem = d["name"][:-4] if d["name"].lower().endswith(".pdf") else d["name"]
+    stem, ext = os.path.splitext(d["name"])
+    stem = stem if ext.lower() in (".pdf", *convert.OFFICE, *convert.HANGUL) else d["name"]
     return Response(export.annotated_pdf(path, placed), media_type="application/pdf", headers={
         "Content-Disposition": f"attachment; filename*=UTF-8''{quote(stem + '-필기.pdf')}",
         "X-Content-Type-Options": "nosniff"})

@@ -8,7 +8,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from lb import config
+from lb import config, convert
 
 from . import chat, documents, records
 from .common import models
@@ -63,7 +63,9 @@ def api_config():
             or urlsplit(config.LLM_BASE_URL).hostname in ("127.0.0.1", "localhost"),
             "embeddingModel": config.REMOTE_EMBED_MODEL if config.EMBED_URL else config.EMBED_MODEL,
             "rerankModel": config.REMOTE_RERANK_MODEL if config.RERANK_URL else config.RERANK_MODEL,
-            "visionModel": config.VL_MODEL, "maxUploadMb": config.MAX_UPLOAD_MB}
+            "visionModel": config.VL_MODEL, "maxUploadMb": config.MAX_UPLOAD_MB,
+            # S7: what an upload may be; anything but .pdf is turned into a PDF first
+            "uploadFormats": [".pdf", *convert.formats()]}
 
 
 @app.get("/api/health")

@@ -6,11 +6,11 @@ import fitz
 import pytest
 from fastapi.testclient import TestClient
 
-from lb import config
+from lb import config, convert
 from server import chat as chat_api
 from server.app import app
 
-from .conftest import make_pdf
+from .conftest import make_pdf, make_table_pdf
 
 WS = "ws-lecture"
 
@@ -81,6 +81,45 @@ def test_upload_rejects_what_it_cannot_read(client, tmp_path):
     assert client.post("/api/documents", files={"file": ("a.pdf", b"x", "application/pdf")}).status_code == 422
 
 
+def _docx(paragraphs):
+    """A minimal Word file, written by hand so the test needs no extra package."""
+    import io
+    import zipfile
+    from xml.sax.saxutils import escape
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    parts = {
+        "[Content_Types].xml": '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>',
+        "_rels/.rels": '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>',
+        "word/document.xml": f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="{w}"><w:body>'
+        + "".join(f"<w:p><w:r><w:t>{escape(p)}</w:t></w:r></w:p>" for p in paragraphs) + "</w:body></w:document>",
+    }
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        for name, xml in parts.items():
+            z.writestr(name, xml)
+    return out.getvalue()
+
+
+@pytest.mark.skipif(not convert.soffice(), reason="LibreOffice is not installed")
+def test_a_word_file_is_turned_into_a_pdf_and_read_like_one(client, tmp_path):
+    assert ".docx" in client.get("/api/config").json()["uploadFormats"]
+    path = tmp_path / "메모.docx"
+    path.write_bytes(_docx(["재정렬은 검색으로 모은 후보 문단을 질문과 함께 다시 읽어 순서를 매기는 단계다. " * 3,
+                            "보류 판정은 재정렬 점수가 기준보다 낮으면 답하지 않는 규칙이다. " * 3]))
+    d = upload(client, path)
+    assert d["indexed"] and d["name"] == "메모.docx" and d["sourceFormat"] == "DOCX" and d["extension"] == ".pdf", d
+    assert client.get(f"/api/documents/{d['id']}/file").content[:4] == b"%PDF"
+    assert "재정렬" in "".join(c["text"] for c in client.get(f"/api/documents/{d['id']}/text").json())
+    r = client.post("/api/documents", data={"workspace": WS}, files={"file": ("깨진.docx", b"not a word file", "application/octet-stream")})
+    assert r.status_code in (400, 422) and "error" in r.json()
+    if not config.HWP:
+        r = client.post("/api/documents", data={"workspace": WS}, files={"file": ("공문.hwp", b"x", "application/octet-stream")})
+        assert r.status_code == 400 and "DOCX" in r.json()["error"]
+
+
 def test_documents_belong_to_their_workspace(client, doc, tmp_path, llm):
     other = upload(client, make_pdf(tmp_path / "다른공간.pdf"), workspace="ws-other")
     here = [d["id"] for d in client.get("/api/documents", params={"workspace": WS}).json()]
@@ -106,6 +145,14 @@ def test_cited_answer_carries_rects_and_a_margin_note(client, doc, llm):
     assert first["rects"] and all(len(r) == 4 and 0 <= min(r) and max(r) <= 1 for r in first["rects"])
     assert done["pdfNote"] == {"number": 1, "memo": "핵심만 적은 필기"}
     assert done["latencyS"] >= 0 and done["topScore"] > config.ABSTAIN_TAU
+
+
+def test_a_cited_table_comes_back_as_a_region_to_outline(client, llm, tmp_path):
+    table = upload(client, make_table_pdf(tmp_path / "시장.pdf"), workspace="ws-table")
+    llm.reply = lambda m: "필기" if "여백에 필기" in m[0]["content"] else "표 1은 연도별 시장 규모다 [1]."
+    _, done = chat(client, workspaceId="ws-table", messages=user("표 1 연도별 시장 규모는?"), documentIds=[table["id"]], documentOnly=True)
+    figures = done["sources"][0]["figures"]
+    assert [f["kind"] for f in figures] == ["table"] and abs(figures[0]["rect"][1] - 325 / 842) < 0.02
 
 
 def test_unsupported_question_is_held_back_after_rechecking_the_document(client, doc, llm):
@@ -183,6 +230,17 @@ def test_annotated_pdf_places_notes_by_rects_then_excerpt_then_corner(client, do
     stroke = lambda page: next(a for a in pdf[page].annots() if a.type[1] == "Highlight").colors["stroke"]
     assert stroke(1)[2] > 0.8 and stroke(0)[2] < 0.6
     assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": []}).status_code == 400
+
+
+def test_annotated_pdf_writes_the_side_chat_under_its_note(client, doc):
+    note = {"page": 1, "excerpt": "", "question": "q1", "answer": "본 필기",
+            "side": [{"question": "옆에서 물은 것", "answer": "옆에서 받은 답"}]}
+    r = client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": [note]})
+    assert r.status_code == 200
+    content = [a.info["content"] for a in fitz.open(stream=r.content, filetype="pdf")[0].annots() if a.type[1] == "Text"]
+    assert len(content) == 1 and "질문\nq1\n\n필기\n본 필기" in content[0] and "옆 질문\n옆에서 물은 것\n\n옆 답\n옆에서 받은 답" in content[0]
+    for side in ([{"question": "q", "answer": ""}], [{"question": 3, "answer": "a"}], "q", [{"question": "q", "answer": "a"}] * 41):
+        assert client.post(f"/api/documents/{doc['id']}/annotated-file", json={"notes": [{**note, "side": side}]}).status_code == 400
 
 
 def test_delete_removes_the_document_and_its_index(client, tmp_path):

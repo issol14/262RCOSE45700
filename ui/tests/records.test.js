@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { adopt, changes, confusedNotes, snapshot } from '../src/records.js';
+import { adopt, changes, confusedNotes, confusedSpots, snapshot } from '../src/records.js';
 
 const state = () => ({
   workspaceId: 'w1', activeChatId: 'c1', branchId: null,
@@ -53,4 +53,12 @@ test('folder assignment persists with its workspace and note records', () => {
   const restored = adopt(before, after);
   assert.deepEqual(restored.workspaces[0].noteFolders, [folder]);
   assert.equal(restored.notes[0].folderId, folder.id);
+});
+
+test('each confusing note keeps the place to reopen it', () => {
+  const chats = [{ id: 'c1', messages: [
+    { role: 'user', content: '체리슈머는 뭐예요?' },
+    { id: 'a1', role: 'assistant', sources: [{ page: 3, documentId: 'd1', name: '이슈페이퍼' }, { page: 5 }], pdfNotes: { 1: { memo: '' }, 2: { memo: '', status: 'understood' } } },
+  ] }];
+  assert.deepEqual(confusedSpots(chats), [{ chatId: 'c1', answerId: 'a1', number: 1, page: 3, documentId: 'd1', name: '이슈페이퍼', question: '체리슈머는 뭐예요?' }]);
 });

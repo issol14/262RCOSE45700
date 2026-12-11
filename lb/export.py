@@ -1,6 +1,7 @@
 """S8: the document with its margin notes written in as PDF annotations.
 
-Each note reads: the quoted passage, then 질문 / 필기 per turn, author "LearnBoost 필기".
+Each note reads: the quoted passage, then 질문 / 필기 per turn and 옆 질문 / 옆 답 for each turn of
+a side chat opened from that answer (S6), author "LearnBoost 필기".
 A note carries its spot on the page (S4), so it is written where it belongs: a highlight over
 the spot and a sticky note beside it in the margin.
 """
@@ -16,7 +17,8 @@ def note_text(note):
     if note.get("quote"):
         parts.append(note["quote"].strip())
     for it in note.get("items", []):
-        parts.append(f"질문\n{it['question'].strip()}\n\n필기\n{it['text'].strip()}")
+        question, text = ("옆 질문", "옆 답") if it.get("side") else ("질문", "필기")
+        parts.append(f"{question}\n{it['question'].strip()}\n\n{text}\n{it['text'].strip()}")
     return "\n\n".join(parts)
 
 
