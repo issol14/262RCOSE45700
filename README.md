@@ -46,9 +46,9 @@ tests/     서버 테스트 (엔드포인트 없이)
 | 단계 | 구현 | 위치 |
 |---|---|---|
 | Convert | DOCX · PPTX는 올릴 때 LibreOffice 헤드리스로 PDF로 바꿈(한 번에 하나, 원본은 남기지 않음) | `lb/convert.py` |
-| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화. 글자 층이 없는 쪽은 macOS Vision OCR로 읽음(맥에서만) | `lb/parse.py` · `tools/vision_ocr.swift` |
+| Parse | PyMuPDF 블록, 좌표는 쪽 기준 0–1로 정규화. 글자 층이 없는 쪽은 macOS Vision OCR로 읽음(맥에서만). OCR은 쪽 묶음을 읽기 프로세스 여러 개(기본 4)에 나눠 글자 층 있는 쪽을 읽는 동안 함께 돈다 | `lb/parse.py` · `tools/vision_ocr.swift` |
 | Chunk | 한 쪽 안에서 블록을 ~700자로 묶음. 쪽을 넘지 않음 | `lb/parse.py` |
-| Index | BGE-M3 dense + BM25(Kiwi 형태소), 문서별 | `lb/index.py` |
+| Index | BGE-M3 dense + BM25(Kiwi 형태소), 문서별. 원격 임베딩은 32개 묶음을 동시에 4개까지 보내고, 그동안 형태소를 나눈다(묶음은 차례로 보낼 때와 같음) | `lb/index.py` |
 | Retrieve | dense 30 + BM25 30 → RRF → Qwen3-Reranker-8B로 20개 재정렬 → 상위 5 (`LB_RERANKER=bge`면 bge-reranker-v2-m3) | `lb/retrieve.py` |
 | Gate | 재정렬 최고 점수 < τ(0.01)면 생성 없이 보류 | `lb/pipeline.py` |
 | Generate | 질문 유형별 설명 틀 + [n] 인용 | `lb/generate.py` |
@@ -105,6 +105,8 @@ Allganize RAG-Evaluation-Dataset-KO로 쟀다. 결과는 `results/REPORT.md`(평
 |---|---|---|
 | `LB_RERANKER` | `qwen` | `bge`면 bge-reranker-v2-m3(`LB_RERANK_URL`) |
 | `LB_OCR` | `auto` | `off`면 글자 층 없는 쪽을 읽지 않고 그런 PDF를 거절 |
+| `LB_OCR_PROCS` | `4` | 색인 때 동시에 도는 OCR 읽기 프로세스 수 |
+| `LB_EMBED_CONCURRENCY` | `4` | 색인 때 원격 임베딩 동시 요청 수(1에서 4, 1이면 예전처럼 하나씩) |
 | `LB_INDEX_NORMALIZE` | `0` | 검색용 글자 정규화(재 봤으나 이득 없음) |
 | `LB_NEIGHBOR_PAGES` | `0` | 쪽 경계 이웃 문단을 근거에 붙이기(재 봤으나 이득 없음) |
 | `LB_CITE_RESELECT` | `0` | 재정렬 점수로 인용 문단 다시 고르기(재 봤으나 이득 없음) |

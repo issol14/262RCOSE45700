@@ -305,3 +305,80 @@ def test_sources_widen_the_highlight_but_s5_outlines_follow_the_cited_blocks(mon
     assert seen["rects"] == [[0.1, 0.1, 0.9, 0.12]]          # S5 looks at the cited blocks, not the widened boxes
     chunk["ocr"] = True                                       # no text layer to follow: the boxes stay
     assert chat._sources(res, {"d": "문서"})[0]["rects"] == [[0.1, 0.1, 0.9, 0.12]]
+
+
+def test_ocr_pages_are_read_by_several_readers_and_come_out_in_page_order(tmp_path, monkeypatch):
+    """Pages without a text layer go to up to OCR_PROCS reader processes at once; whatever the
+    split, the chunks are the same and in page order. The reader here is a stand-in script that
+    reports which image it read, so the test runs without the macOS reader."""
+    import json
+    import sys
+    import fitz
+    from lb import config, parse
+    reader = tmp_path / "reader.py"
+    reader.write_text(f"#!{sys.executable}\n"
+                      "import json, os, sys, time\n"
+                      "log = os.environ['READER_LOG']\n"
+                      "open(log, 'a').write(f'start {time.time()}\\n')\n"
+                      "time.sleep(0.3)\n"
+                      "for p in sys.argv[1:]:\n"
+                      "    n = os.path.basename(p).split('.')[0]\n"
+                      "    print(json.dumps({'image': p, 'lines': [{'text': f'{n}쪽 그림 글자', 'box': [0.1, 0.1, 0.9, 0.2]}]}))\n"
+                      "open(log, 'a').write(f'end {time.time()}\\n')\n")
+    reader.chmod(0o755)
+    doc = fitz.open()
+    for i in range(9):
+        page = doc.new_page()
+        if i in (2, 6):   # two pages with a text layer among the scans
+            page.insert_textbox(fitz.Rect(60, 80, 540, 200), f"{i}쪽은 글자 층이 있는 쪽이라 OCR 없이 그대로 읽는다.", fontname="korea", fontsize=14)
+    path = tmp_path / "scans.pdf"
+    doc.save(path)
+    monkeypatch.setattr(config, "OCR", "auto")
+    monkeypatch.setattr(config, "OCR_BIN", reader)
+    out = {}
+    for procs in (1, 4):
+        log = tmp_path / f"reader-{procs}.log"
+        monkeypatch.setenv("READER_LOG", str(log))
+        monkeypatch.setattr(config, "OCR_PROCS", procs)
+        out[procs] = parse.chunk_pdf(path)
+        runs = log.read_text().split()
+        starts = [float(t) for k, t in zip(runs[::2], runs[1::2]) if k == "start"]
+        ends = [float(t) for k, t in zip(runs[::2], runs[1::2]) if k == "end"]
+        if procs == 1:
+            assert len(starts) == 1                          # all seven scans in one reader call
+        else:
+            assert len(starts) == 4 and min(ends) > max(starts)   # four readers, all running at once
+    assert json.dumps(out[1], ensure_ascii=False) == json.dumps(out[4], ensure_ascii=False)
+    chunks, n = out[4]
+    assert n == 9 and [c["page"] for c in chunks] == list(range(1, 10))
+    assert [bool(c.get("ocr")) for c in chunks] == [i not in (2, 6) for i in range(9)]
+    assert chunks[0]["text"] == "0쪽 그림 글자" and chunks[8]["text"] == "8쪽 그림 글자"
+
+
+def test_remote_embedding_sends_the_same_batches_up_to_four_at_once_and_keeps_their_order(monkeypatch):
+    import threading
+    import time
+    from lb import config, models
+    seen, flying, most = [], [0], [0]
+    lock = threading.Lock()
+
+    def post(url, body, key=None):
+        with lock:
+            flying[0] += 1
+            most[0] = max(most[0], flying[0])
+            seen.append(list(body["input"]))
+        time.sleep(0.05)
+        with lock:
+            flying[0] -= 1
+        # answer out of order, as an endpoint may
+        return {"data": [{"index": i, "embedding": [float(len(t)), float(t[-1])]}
+                         for i, t in reversed(list(enumerate(body["input"])))]}
+    monkeypatch.setattr(config, "EMBED_URL", "http://embed.test")
+    monkeypatch.setattr(models, "_post", post)
+    texts = [f"문단{i:02d}" + "가" * (i % 5) + str(i % 10) for i in range(23)]
+    progress = []
+    vectors = models._embed_remote(texts, 3, on_batch=lambda done, total: progress.append((done, total)))
+    assert sorted(seen) == sorted(texts[i:i + 3] for i in range(0, 23, 3))   # the same eight batches
+    assert vectors == [[float(len(t)), float(t[-1])] for t in texts]        # each text keeps its own vector
+    assert 1 < most[0] <= 4
+    assert progress[-1] == (23, 23) and len(progress) == 8

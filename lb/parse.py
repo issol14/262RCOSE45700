@@ -4,7 +4,12 @@ Coordinates are normalized to the page (0..1, origin top-left) so the viewer can
 draw highlights at any zoom. Highlight positions always come from here, never
 from the model.
 """
+import json
 import re
+import subprocess
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+
 import fitz  # PyMuPDF
 
 from . import config
@@ -161,30 +166,41 @@ def ocr_available() -> bool:
     return config.OCR != "off" and config.OCR_BIN.exists()
 
 
-def _ocr_pages(doc, pnos):
-    """OCR the given 0-based pages in one reader call: {pno: [(text, rect_norm)]}.
+def _ocr_start(doc, pnos, pool, tmp):
+    """Start OCR of the given 0-based pages: {pno: (job, i)}, where job.result()[i] is the page's
+    blocks [(text, rect_norm)] (a page the reader gave nothing back for has no i'th entry).
+
+    The pages are drawn here, in this thread (PyMuPDF is not for several threads), into `tmp`; each
+    run of them goes to a reader process as soon as it is drawn, up to OCR_PROCS at once on `pool`.
+    A page reads the same whichever process reads it.
+    """
+    size = max(1, min(16, -(-len(pnos) // config.OCR_PROCS)))
+    started = {}
+    for k in range(0, len(pnos), size):
+        run = pnos[k:k + size]
+        paths = []
+        for pno in run:
+            p = f"{tmp}/{pno}.png"
+            doc[pno].get_pixmap(dpi=config.OCR_DPI).save(p)
+            paths.append(p)
+        job = pool.submit(_read_pages, paths)
+        started.update({pno: (job, i) for i, pno in enumerate(run)})
+    return started
+
+
+def _read_pages(paths):
+    """One reader call over page images: their blocks, in order.
 
     Lines come back in the reader's reading order; neighbouring lines that sit
     directly under each other are joined into one block, so a block is roughly a
     paragraph and keeps one box for the highlight.
     """
-    import json
-    import subprocess
-    import tempfile
-    if not pnos:
-        return {}
-    with tempfile.TemporaryDirectory() as tmp:
-        paths = []
-        for pno in pnos:
-            p = f"{tmp}/{pno}.png"
-            doc[pno].get_pixmap(dpi=config.OCR_DPI).save(p)
-            paths.append(p)
-        out = subprocess.run([str(config.OCR_BIN), *paths], capture_output=True, text=True,
-                             timeout=60 + 20 * len(paths), check=True).stdout
-    res = {}
-    for pno, line in zip(pnos, out.splitlines()):
+    out = subprocess.run([str(config.OCR_BIN), *paths], capture_output=True, text=True,
+                         timeout=60 + 20 * len(paths), check=True).stdout
+    res = []
+    for line in out.splitlines():
         lines = [(_clean(x["text"]), x["box"]) for x in json.loads(line).get("lines", [])]
-        res[pno] = _join_lines([(t, b) for t, b in lines if len(t) >= 1])
+        res.append(_join_lines([(t, b) for t, b in lines if len(t) >= 1]))
     return res
 
 
@@ -219,17 +235,30 @@ def chunk_pdf(path, on_page=None):
 
     Blocks are merged within a page until ~CHUNK_CHARS. Chunks never cross a
     page, so every citation maps to exactly one page.
+
+    Pages without a text layer are read by OCR in other processes while the
+    pages that have one are read here; the chunks come out in page order.
     """
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(config.OCR_PROCS) as pool:
+        return _chunk_pages(path, on_page, pool, tmp)
+
+
+def _chunk_pages(path, on_page, pool, tmp):
     doc = fitz.open(path)
     chunks = []
     ocr = {}
     if ocr_available():
         empty = [p.number for p in doc if len(p.get_text("text").strip()) < config.OCR_MIN_CHARS]
-        ocr = _ocr_pages(doc, empty)
+        ocr = _ocr_start(doc, empty, pool, tmp)
     for pno, page in enumerate(doc):
         buf, rects = [], []
         size = 0
-        via_ocr = pno in ocr
+        read = None
+        if pno in ocr:
+            job, i = ocr[pno]
+            done = job.result()
+            read = done[i] if i < len(done) else None
+        via_ocr = read is not None
 
         def flush():
             nonlocal buf, rects, size
@@ -245,7 +274,7 @@ def chunk_pdf(path, on_page=None):
                 chunks.append(c)
             buf, rects, size = [], [], 0
 
-        for text, rect in (ocr[pno] if via_ocr else page_blocks(page)):
+        for text, rect in (read if via_ocr else page_blocks(page)):
             pieces = [text]
             if len(text) > config.CHUNK_CHARS * 1.5:
                 # split very long blocks at sentence-like boundaries

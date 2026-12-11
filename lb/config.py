@@ -40,6 +40,11 @@ OCR = os.environ.get("LB_OCR", "auto")
 OCR_BIN = Path(os.environ.get("LB_OCR_BIN", DATA / "bin" / "vision_ocr"))
 OCR_MIN_CHARS = 20       # a page with fewer extractable characters than this is OCR'd
 OCR_DPI = 200
+# Indexing runs its slow parts side by side: up to OCR_PROCS reader processes at once (a reader takes
+# about a second to start, then a fraction of a second a page), and up to EMBED_CONCURRENCY embedding
+# requests at once to a remote endpoint (4 at most).
+OCR_PROCS = max(1, int(os.environ.get("LB_OCR_PROCS", 4)))
+EMBED_CONCURRENCY = max(1, min(4, int(os.environ.get("LB_EMBED_CONCURRENCY", 4))))
 # search-only text normalisation (lb/parse.py index_text); the reranker reads RERANK_FIELD
 INDEX_NORMALIZE = os.environ.get("LB_INDEX_NORMALIZE", "0") == "1"   # off: no measured gain (11/23)
 INDEX_SPACE_MIN = int(os.environ.get("LB_INDEX_SPACE_MIN", 8))   # 0 turns re-spacing off

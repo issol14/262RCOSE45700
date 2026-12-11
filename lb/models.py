@@ -1,5 +1,7 @@
 """Embedding and reranking models, loaded once per process."""
 import functools
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 import numpy as np
 
 from . import config
@@ -32,20 +34,34 @@ def _post(url, body, key=None):
 def embed(texts, batch_size=32, on_batch=None) -> np.ndarray:
     """`on_batch(done, total)` reports progress (remote path, batch by batch)."""
     if config.EMBED_URL:
-        out = []
-        for i in range(0, len(texts), batch_size):
-            data = _post(config.EMBED_URL, {"model": config.REMOTE_EMBED_MODEL, "input": texts[i:i + batch_size]},
-                         config.EMBED_API_KEY)["data"]
-            out += [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
-            if on_batch:
-                on_batch(len(out), len(texts))
-        v = np.asarray(out, dtype=np.float32).reshape(len(texts), -1)
+        v = np.asarray(_embed_remote(texts, batch_size, on_batch), dtype=np.float32).reshape(len(texts), -1)
         return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
     v = embedder().encode(texts, batch_size=batch_size, normalize_embeddings=True,
                           convert_to_numpy=True, show_progress_bar=False)
     if on_batch:
         on_batch(len(texts), len(texts))
     return v.astype(np.float32)
+
+
+def _embed_remote(texts, batch_size, on_batch=None):
+    """Vectors for `texts`, in order, from the remote endpoint. The batches are the same runs of
+    `batch_size` texts as one after another; up to EMBED_CONCURRENCY of them are in flight at once."""
+    batches = [texts[i:i + batch_size] for i in range(0, len(texts), batch_size)]
+
+    def one(batch):
+        data = _post(config.EMBED_URL, {"model": config.REMOTE_EMBED_MODEL, "input": batch},
+                     config.EMBED_API_KEY)["data"]
+        return [d["embedding"] for d in sorted(data, key=lambda d: d["index"])]
+    out, done = [None] * len(batches), 0
+    with ThreadPoolExecutor(config.EMBED_CONCURRENCY) as pool:
+        jobs = {pool.submit(one, b): k for k, b in enumerate(batches)}
+        for job in as_completed(jobs):
+            k = jobs[job]
+            out[k] = job.result()
+            done += len(batches[k])
+            if on_batch:
+                on_batch(done, len(texts))
+    return [e for b in out for e in b]
 
 
 def rerank(query, passages, batch_size=32) -> np.ndarray:
