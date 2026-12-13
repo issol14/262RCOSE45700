@@ -134,7 +134,8 @@ def test_libreoffice_on_a_mac_is_given_the_mac_fonts(monkeypatch):
 
 
 @pytest.mark.skipif(sys.platform != "darwin" or not convert.soffice(), reason="needs LibreOffice on macOS")
-def test_korean_in_a_word_file_is_drawn_with_a_korean_font(client, tmp_path):
+def test_korean_in_a_word_file_is_drawn_with_a_korean_font(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)   # one set in the shell would be kept instead
     path = tmp_path / "한글.docx"
     path.write_bytes(_docx(["형광펜은 원문 위 근거 문장에 칠한다. " * 3]))
     d = upload(client, path)
