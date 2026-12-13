@@ -406,6 +406,7 @@ function ChatPane({ chat, side = false, jumpTo, covered = false }) {
             setProgress([...progressSteps]);
           }
           if (event.type === 'delta') setStreamText(text => text + event.content);
+          if (event.type === 'reset') setStreamText('');   // a draft was taken back; the answer comes next
         },
       });
       const answer = { id: uid(), role: 'assistant', content: searchOnly ? (result.sources.length ? '선택한 문서에서 찾은 구절이에요.' : '검색 준비가 된 문서를 대화에 첨부해 주세요.') : result.content, sources: result.sources, model: searchOnly ? 'Furiosa 문서 검색' : result.model, progress: progressSteps, ...(result.abstained ? { abstained: true } : {}), ...(result.ungrounded ? { ungrounded: true } : {}), ...(result.pdfNote ? { pdfNotes: { [result.pdfNote.number]: { memo: result.pdfNote.memo, status: 'confused' } } } : {}), ...(searchOnly ? {} : { measured: { latencyS: result.latencyS, topScore: result.topScore, gate: result.gate } }) };

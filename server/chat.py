@@ -167,6 +167,7 @@ async def _turn(b, question, emit):
 
     held = []          # the first characters are held back so a bare "미확인" never flashes on screen
     released = False
+    shown = False      # some of the text on screen is a draft that may still be taken back
 
     async def on_token(t):
         nonlocal released
@@ -178,6 +179,19 @@ async def _turn(b, question, emit):
         if len(text) > 8 or not generate.ABSTAIN.startswith(text.strip()[:3]):
             released = True
             await emit({"type": "delta", "content": text})
+
+    async def on_draft(t):
+        nonlocal shown
+        shown = True
+        await on_token(t)
+
+    async def on_discard():
+        """The draft on screen was dropped: clear it, and hold back the start of whatever comes next."""
+        nonlocal released, shown
+        if released:
+            await emit({"type": "reset"})
+        held.clear()
+        released = shown = False
 
     def done(**payload):
         return {"model": model, "truncated": False, "latencyS": round(time.perf_counter() - t0, 2), **payload}
@@ -203,9 +217,12 @@ async def _turn(b, question, emit):
 
     memory = context.strip() or None
     res = await pipeline.answer(ids, question, selection=selection, on_token=on_token, history=_history(msgs),
-                                doc_names=names, memory=memory, on_step=on_step, model=model, region_image=image)
+                                doc_names=names, memory=memory, on_step=on_step, model=model, region_image=image,
+                                on_draft=on_draft, on_discard=on_discard)
     measured = {"gate": res.get("gate", False), "topScore": res.get("top_score")}
     if res["abstained"]:
+        if shown:   # the document path takes back its own drafts; this is a second guard
+            await on_discard()
         if b.get("documentOnly") or image:
             # S3: the documents do not support an answer, so none is given
             return done(**measured, content=ABSTAIN_TEXT, sources=[], abstained=True)

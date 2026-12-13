@@ -130,3 +130,60 @@ def test_rewrites_paper_answer_when_outside_background_dominate(monkeypatch, llm
     assert visible == [result["text"]]
     assert "한 기관에서만 평가했습니다 [1]" in result["text"]
     assert "참고 배경" in result["text"] and "여러 국가" not in result["text"]
+
+
+def _screen():
+    seen = {"draft": [], "token": [], "discard": 0, "steps": []}
+
+    async def draft(text):
+        seen["draft"].append(text)
+
+    async def token(text):
+        seen["token"].append(text)
+
+    async def discard():
+        seen["discard"] += 1
+
+    async def step(key, label, detail, done):
+        seen["steps"].append(key)
+    return seen, {"on_draft": draft, "on_token": token, "on_discard": discard, "on_step": step}
+
+
+def test_a_facts_draft_is_shown_while_it_is_written(llm):
+    llm.reply = lambda messages: "facts" if messages[0]["content"] == intent.SYSTEM else "상자는 6개예요 [1]."
+    seen, screen = _screen()
+    result = asyncio.run(pipeline.answer(["doc"], "상자는 몇 개야?", passages=[_passage()], **screen))
+    assert result["text"] == "상자는 6개예요 [1]."
+    assert len(seen["draft"]) == 2 and "".join(seen["draft"]) == result["text"]   # piece by piece, as it comes
+    assert seen["token"] == [] and seen["discard"] == 0   # already on screen, so not sent again
+
+
+def test_a_facts_draft_without_a_citation_is_taken_back(monkeypatch, llm):
+    async def recover(*args, **kwargs):
+        return [_passage()]
+
+    monkeypatch.setattr(document.evidence, "recover", recover)
+    replies = iter(["facts", "상자는 6개예요.", "상자는 6개예요 [1].", "YES"])
+    llm.reply = lambda _: next(replies)
+    seen, screen = _screen()
+    result = asyncio.run(pipeline.answer(["doc"], "상자는 몇 개야?", passages=[_passage()], **screen))
+    assert result["text"] == "상자는 6개예요 [1]."
+    assert "".join(seen["draft"]) == "상자는 6개예요." and seen["discard"] == 1
+    assert seen["token"] == [result["text"]]   # the recovered draft is shown only after it is verified
+    assert seen["steps"] == ["read", "recover", "verify"]
+
+
+def test_an_inference_draft_is_shown_only_after_it_is_verified(llm):
+    def reply(messages):
+        system = messages[0]["content"]
+        if system == intent.SYSTEM:
+            return "inference"
+        if system == document._VERIFY:
+            return "YES"
+        return "한 상자에 8개씩 6상자 [1]라서 총 48개예요."
+
+    llm.reply = reply
+    seen, screen = _screen()
+    result = asyncio.run(pipeline.answer(["doc"], "사과는 모두 몇 개야?", passages=[_passage()], **screen))
+    assert seen["draft"] == [] and seen["token"] == [result["text"]]
+    assert seen["steps"] == ["read", "write", "verify"]   # what is being done meanwhile

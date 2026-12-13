@@ -8,7 +8,7 @@ from . import config, document, generate, retrieve
 async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rewrite=False,
                  tau=None, model=None, temperature=0.7, seed=None, on_token=None, passages=None,
                  history=None, doc_names=None, memory=None, on_step=None, region_image=None, standalone=None,
-                 chat_quote=None):
+                 chat_quote=None, on_draft=None, on_discard=None):
     """`doc_id` is one document (bench) or a list of a space's documents (app).
 
     With `history` (recent [(question, answer)] of the chat) a follow-up is first resolved
@@ -20,6 +20,9 @@ async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rew
     `region_image` (a data URL of the area the learner dragged, S5) sends the question to a
     vision model with that image. The learner pointed at the evidence, so the reranker gate
     does not apply; the model can still answer "미확인".
+
+    `on_draft` and `on_discard` (async, app only) show a document answer while it is written and
+    take it back if it is dropped (`document._Screen`); `on_token` gets only text that stays.
     """
     async def step(key, label, detail=None, done=False):
         if on_step:
@@ -41,7 +44,7 @@ async def answer(doc_id, question, selection=None, mode="hybrid_rerank", use_rew
         return await document.answer(
             list(doc_id), question, standalone=standalone, selection=selection, chat_quote=chat_quote,
             doc_names=doc_names, memory=memory, model=model, mode=mode, tau=tau, passages=passages,
-            on_token=on_token, on_step=on_step)
+            on_token=on_token, on_step=on_step, on_draft=on_draft, on_discard=on_discard)
     q = standalone or question
     rq = q
     if has_selection and selection.get("text"):
