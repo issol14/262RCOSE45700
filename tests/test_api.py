@@ -1,5 +1,6 @@
 """The API the screens call, end to end with the stand-in models of conftest."""
 import json
+import sys
 import time
 
 import fitz
@@ -118,6 +119,29 @@ def test_a_word_file_is_turned_into_a_pdf_and_read_like_one(client, tmp_path):
     if not config.HWP:
         r = client.post("/api/documents", data={"workspace": WS}, files={"file": ("공문.hwp", b"x", "application/octet-stream")})
         assert r.status_code == 400 and "DOCX" in r.json()["error"]
+
+
+def test_libreoffice_on_a_mac_is_given_the_mac_fonts(monkeypatch):
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)
+    monkeypatch.setattr(convert.sys, "platform", "darwin")
+    conf = open(convert._env()["FONTCONFIG_FILE"], encoding="utf-8").read()
+    assert "<dir>/System/Library/Fonts</dir>" in conf and "Apple SD Gothic Neo" in conf
+    monkeypatch.setenv("FONTCONFIG_FILE", "/elsewhere/fonts.conf")   # one set by hand is kept
+    assert convert._env()["FONTCONFIG_FILE"] == "/elsewhere/fonts.conf"
+    monkeypatch.delenv("FONTCONFIG_FILE")
+    monkeypatch.setattr(convert.sys, "platform", "linux")   # elsewhere LibreOffice already sees the system fonts
+    assert "FONTCONFIG_FILE" not in convert._env()
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not convert.soffice(), reason="needs LibreOffice on macOS")
+def test_korean_in_a_word_file_is_drawn_with_a_korean_font(client, tmp_path, monkeypatch):
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)   # one set in the shell would be kept instead
+    path = tmp_path / "한글.docx"
+    path.write_bytes(_docx(["형광펜은 원문 위 근거 문장에 칠한다. " * 3]))
+    d = upload(client, path)
+    pdf = fitz.open(stream=client.get(f"/api/documents/{d['id']}/file").content, filetype="pdf")
+    fonts = {f[3] for f in pdf[0].get_fonts()}
+    assert any("AppleSDGothicNeo" in f for f in fonts), fonts
 
 
 def test_documents_belong_to_their_workspace(client, doc, tmp_path, llm):
