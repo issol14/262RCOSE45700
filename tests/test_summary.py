@@ -79,3 +79,44 @@ def test_plain_summary_request_retries_missing_citations(llm, monkeypatch):
     result = asyncio.run(summarize.summarize(["doc"], "문서 요약해줘"))
     assert not result["abstained"]
     assert [c["page"] for c in result["citations"]] == [1, 2]
+
+
+def test_the_summary_streams_while_written_and_a_failed_try_is_taken_back(llm, monkeypatch):
+    _set_documents(monkeypatch, {"doc": ["첫 장의 목적", "마지막 장의 결론"]})
+    responses = iter(["요점입니다.", "목적 [1]과 결론 [2]을 정리합니다."])
+    llm.reply = lambda _: next(responses)
+    drafts, discards = [], []
+
+    async def draft(text):
+        drafts.append(text)
+
+    async def discard():
+        discards.append(len(drafts))
+
+    result = asyncio.run(summarize.summarize(["doc"], "문서 요약해줘", on_draft=draft, on_discard=discard))
+    assert not result["abstained"] and result["text"] == "목적 [1]과 결론 [2]을 정리합니다."
+    assert "".join(drafts) == "요점입니다." + result["text"] and discards == [2]   # the uncited try, taken back
+
+
+def test_only_the_last_merge_of_a_long_summary_streams(llm, monkeypatch):
+    _set_documents(monkeypatch, {"doc": ["첫 구간 " * 1800, "다음 구간 " * 1800]})
+
+    def reply(messages):
+        system, prompt = (message["content"] for message in messages)
+        if system == summarize.MERGE_SYSTEM:
+            return "두 구간을 합친 요지 [1][2]."
+        number = re.search(r"\[(\d+)\]", prompt)[1]
+        return f"구간 {number}의 요지 [{number}]."
+
+    llm.reply = reply
+    drafts, steps = [], []
+
+    async def draft(text):
+        drafts.append(text)
+
+    async def step(key, label, detail, done):
+        steps.append(key)
+
+    result = asyncio.run(summarize.summarize(["doc"], "전체를 요약해줘", on_draft=draft, on_step=step))
+    assert "".join(drafts) == "두 구간을 합친 요지 [1][2]." == result["text"]
+    assert steps == ["summary", "merge"]

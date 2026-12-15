@@ -52,13 +52,13 @@ def _question_text(question, quote):
     return f"{question}\n\n[대화 인용] 질문의 맥락이며 문서 근거로 쓰지 않는다.\n{generate._neutralize(quote)}"
 
 
-async def _draft(kind, question, passages, selection, standalone, doc_names, memory, model):
+async def _draft(kind, question, passages, selection, standalone, doc_names, memory, model, on_draft=None):
     messages = [
         {"role": "system", "content": _INFERENCE if kind == intent.INFERENCE else _FACTS},
         {"role": "user", "content": generate.build_user(
             question, passages, selection, standalone=standalone, doc_names=doc_names, memory=memory)},
     ]
-    text, _, finish = await generate.chat(messages, model=model, temperature=0.1, max_tokens=2400)
+    text, _, finish = await generate.chat(messages, model=model, temperature=0.1, max_tokens=2400, on_token=on_draft)
     if not text.strip() or generate.is_abstain(text) or finish == "length":
         return None, []
     text = generate.normalize_citations(text, len(passages))
@@ -83,20 +83,61 @@ def _result(question, standalone, passages, text, citations, started, failed_gat
             "ttft_s": elapsed if text else None, "retrieval_s": None, "total_s": elapsed}
 
 
+class _Screen:
+    """What the learner sees while an answer is written.
+
+    `on_token` gets only text that stays on screen. `on_draft` (with `on_discard`) gets a draft
+    while it is written, before the checks that need no further model call: a facts draft with no
+    citation, a bare "미확인" or a cut-off draft is taken back with `on_discard`. A draft that still
+    has to pass the verifier is not shown until it passes; the steps say what is being checked."""
+
+    def __init__(self, on_token, on_draft, on_discard):
+        self.on_token, self.on_draft, self.on_discard = on_token, on_draft, on_discard
+        self.shown = []
+        self.draft = self._piece if on_draft else None   # what a draft streams to, if anything
+
+    async def _piece(self, text):
+        self.shown.append(text)
+        await self.on_draft(text)
+
+    async def discard(self):
+        if self.shown:
+            self.shown.clear()
+            if self.on_discard:
+                await self.on_discard()
+
+    async def keep(self, text):
+        """`text` is the answer: leave the draft if it already reads so, or put the answer in its place."""
+        if self.shown and "".join(self.shown).strip() == text:
+            self.shown.clear()
+            return
+        await self.discard()
+        if self.on_token:
+            await self.on_token(text)
+
+
 async def answer(doc_ids, question, *, standalone=None, selection=None, chat_quote=None, doc_names=None,
                  memory=None, model=None, mode="hybrid_rerank", tau=None, passages=None,
-                 on_token=None, on_step=None):
+                 on_token=None, on_step=None, on_draft=None, on_discard=None):
     started = time.perf_counter()
+    screen = _Screen(on_token, on_draft, on_discard)
+
+    async def step(key, label):
+        if on_step:
+            await on_step(key, label, None, False)
+
     resolved = standalone or question
     request = _question_text(question, chat_quote)
-    if on_step:
-        await on_step("read", "첨부 문서를 읽고 답변을 준비하고 있어요.", None, False)
+    await step("read", "첨부 문서를 읽고 답변을 준비하고 있어요.")
     kind = await intent.classify(resolved, model=model, quote=(selection or {}).get("text") or chat_quote)
     if kind == intent.SUMMARY and not selection:
-        result = await summarize.summarize(doc_ids, resolved, doc_names=doc_names, model=model)
+        result = await summarize.summarize(doc_ids, resolved, doc_names=doc_names, model=model,
+                                           on_draft=screen.draft, on_discard=screen.discard, on_step=on_step)
         result["question"], result["standalone"] = question, standalone
-        if on_token and not result["abstained"]:
-            await on_token(result["text"])
+        if result["abstained"]:
+            await screen.discard()
+        else:
+            await screen.keep(result["text"])
         return result
 
     query = _query(resolved, selection, chat_quote)
@@ -107,15 +148,29 @@ async def answer(doc_ids, question, *, standalone=None, selection=None, chat_quo
     check_question = _question_text(resolved, chat_quote)
     text, citations = None, []
     if passages and not weak:
-        text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
-        if text and kind == intent.INFERENCE and not await _verified(check_question, text, citations, model):
-            text, citations = None, []
+        if kind == intent.INFERENCE:
+            await step("write", "문서의 조건으로 풀이를 쓰고 있어요.")
+            text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
+            if text:
+                await step("verify", "풀이가 문서 근거와 맞는지 확인하고 있어요.")
+                if not await _verified(check_question, text, citations, model):
+                    text, citations = None, []
+        else:   # a facts draft is not verified, so it is shown while it is written
+            text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model,
+                                           on_draft=screen.draft)
+            if text is None:
+                await screen.discard()
     if text is None:
+        await step("recover", "근거를 더 찾아 다시 쓰고 있어요.")
         passages = await evidence.recover(doc_ids, query, passages, mode=mode, model=model)
         if passages:
             text, citations = await _draft(kind, request, passages, selection, standalone, doc_names, memory, model)
-            if text and not await _verified(check_question, text, citations, model):
-                text, citations = None, []
-    if on_token and text:
-        await on_token(text)
+            if text:
+                await step("verify", "답이 문서 근거와 맞는지 확인하고 있어요.")
+                if not await _verified(check_question, text, citations, model):
+                    text, citations = None, []
+    if text:
+        await screen.keep(text)
+    else:
+        await screen.discard()
     return _result(question, standalone, passages, text, citations, started, weak)

@@ -105,28 +105,40 @@ def _combine_sections(sections):
     return summary, len(combined) != len(sections)
 
 
-async def summarize(doc_ids, question, doc_names=None, model=None):
-    """Read the whole indexed scope in document order, with bounded model inputs."""
+async def summarize(doc_ids, question, doc_names=None, model=None, on_draft=None, on_discard=None, on_step=None):
+    """Read the whole indexed scope in document order, with bounded model inputs.
+
+    The call whose text becomes the summary (the only section, or the last merge) streams to
+    `on_draft` while it is written; `on_discard` takes it back when it fails its check."""
     start = time.perf_counter()
     passages = await asyncio.to_thread(_gather_passages, doc_ids)
     sections = list(_section_inputs(passages, doc_names or {}))
     semaphore = asyncio.Semaphore(CONCURRENCY)
 
-    async def ask(source, refs, system, max_tokens):
+    async def step(key, label):
+        if on_step:
+            await on_step(key, label, None, False)
+
+    async def ask(source, refs, system, max_tokens, last=False):
         prompt = f"[자료]\n{source}\n\n[요청] {question}"
         async with semaphore:
             for attempt in range(2 if system == SECTION_SYSTEM else 1):
                 text, _, finish = await generate.chat(
                     [{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                    model=model, temperature=0.1 if not attempt else 0, max_tokens=max_tokens)
+                    model=model, temperature=0.1 if not attempt else 0, max_tokens=max_tokens,
+                    on_token=on_draft if last else None)
                 result = None if finish == "length" else _validated(text, refs, len(passages))
                 if result:
                     return result
+                if last and on_discard:
+                    await on_discard()
                 prompt += "\n자료에서 확인한 요지만 간결하게 쓰고 각 요지에 실제 출처 번호를 붙인다."
         return None
 
-    drafts = await asyncio.gather(*(ask(source, refs, SECTION_SYSTEM, 1400 if len(sections) == 1 else 500)
-                                    for source, refs in sections))
+    if len(sections) > 1:
+        await step("summary", f"문서를 {len(sections)}구간으로 나눠 요약하고 있어요.")
+    drafts = await asyncio.gather(*(ask(source, refs, SECTION_SYSTEM, 1400 if len(sections) == 1 else 500,
+                                        last=len(sections) == 1) for source, refs in sections))
     partial = False
     while True:
         available = [draft for draft in drafts if draft is not None]
@@ -134,9 +146,10 @@ async def summarize(doc_ids, question, doc_names=None, model=None):
         if len(available) <= 1:
             return _result(question, passages, available[0] if available else None, start, partial)
         groups = [available[i:i + MERGE_WIDTH] for i in range(0, len(available), MERGE_WIDTH)]
+        await step("merge", "구간 요약을 하나로 합치고 있어요.")
         drafts = await asyncio.gather(
             *(ask("\n\n".join(text for text, _ in group), set().union(*(refs for _, refs in group)),
-                  MERGE_SYSTEM, 1400 if len(groups) == 1 else 500) for group in groups))
+                  MERGE_SYSTEM, 1400 if len(groups) == 1 else 500, last=len(groups) == 1) for group in groups))
         if all(draft is None for draft in drafts):
             combined, omitted = _combine_sections(available)
             return _result(question, passages, combined, start, partial or omitted)

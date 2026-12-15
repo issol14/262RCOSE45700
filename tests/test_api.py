@@ -54,6 +54,17 @@ def user(text):
     return [{"role": "user", "content": text}]
 
 
+def on_screen(events):
+    """The streamed text the screen holds at the end: deltas, cleared by every reset."""
+    shown = []
+    for e in events:
+        if e["type"] == "reset":
+            shown.clear()
+        elif e["type"] == "delta":
+            shown.append(e["content"])
+    return "".join(shown)
+
+
 def test_failures_are_reported_as_an_error_message(client):
     r = client.get("/api/documents/nope/text")
     assert r.status_code == 404 and "error" in r.json()
@@ -190,6 +201,35 @@ def test_outside_the_documents_is_answered_and_marked_when_the_learner_allows_it
     events, done = chat(client, messages=user("화성의 대기압은 얼마인가요?"), documentIds=[doc["id"]], documentOnly=False)
     assert done["ungrounded"] and done["content"] == "일반 지식으로 답합니다." and done["sources"] == []
     assert "미확인" not in "".join(e["content"] for e in events if e["type"] == "delta")
+
+
+def test_a_facts_draft_dropped_for_want_of_a_citation_is_cleared_before_the_answer(client, doc, llm):
+    from lb import document, intent
+    drafts = iter(["TTFT는 첫 토큰이 나오기까지의 시간이다.", "TTFT는 첫 토큰까지 걸린 시간이다 [1]."])
+
+    def reply(messages):
+        system = messages[0]["content"]
+        if system == intent.SYSTEM:
+            return "facts"
+        if system == document._FACTS:
+            return next(drafts)
+        if system == document._VERIFY:
+            return "YES"
+        return "필기" if "여백에 필기" in system else messages[-1]["content"]
+
+    llm.reply = reply
+    events, done = chat(client, messages=user("TTFT가 무엇인가요?"), documentIds=[doc["id"]], documentOnly=True)
+    kinds = [e["type"] for e in events]
+    assert kinds.index("delta") < kinds.index("reset") < len(kinds) - 1
+    assert not done.get("abstained") and on_screen(events) == done["content"] == "TTFT는 첫 토큰까지 걸린 시간이다 [1]."
+
+
+def test_an_answer_that_reads_differently_once_finished_replaces_its_draft(client, doc, llm):
+    from lb import intent
+    llm.reply = lambda m: "facts" if m[0]["content"] == intent.SYSTEM else "TTFT는 첫 토큰까지 걸린 시간이다 【1†L1-L2】."
+    events, done = chat(client, messages=user("TTFT가 무엇인가요?"), documentIds=[doc["id"]], documentOnly=True)
+    assert done["content"] == "TTFT는 첫 토큰까지 걸린 시간이다 [1]." and on_screen(events) == done["content"]
+    assert [e["type"] for e in events if e["type"] in ("delta", "reset")][-2:] == ["reset", "delta"]
 
 
 def test_a_model_level_abstention_never_reaches_the_screen(client, doc, llm):
@@ -338,5 +378,5 @@ def test_document_summary_cites_multiple_pages_without_exposing_the_route(client
     llm.reply = reply
     events, done = chat(client, messages=user("문서내용을 요약해줘"), documentIds=[doc["id"]], documentOnly=True)
     assert not done.get("abstained") and {source["page"] for source in done["sources"]} == {1, 2, 3}
-    assert [event["content"] for event in events if event["type"] == "delta"] == [done["content"]]
+    assert on_screen(events) == done["content"]   # the summary streams while it is written
     assert all(event["message"] != "summary" for event in events if event["type"] == "progress")
